@@ -343,27 +343,93 @@
     }
   `;
 
-  function compileShader(gl, type, src) {
+  // Bulletproof fallback PBR fragment shader for strict/older mobile GPU compilers
+  const PBR_SAFE_FRAG = `
+    precision mediump float;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform float uUseTex;
+    uniform vec3 uBaseColor;
+    uniform vec3 uEmissive;
+    uniform float uAlpha;
+    uniform float uUvScaleX;
+    uniform float uUvScaleY;
+    uniform vec3 uCamPos;
+    uniform vec3 uMoonDir;
+    uniform vec3 uMoonColor;
+    uniform vec3 uAmbientColor;
+    uniform vec3 uFogColor;
+    uniform float uFogDensity;
+    uniform float uExposure;
+    void main() {
+      vec2 uv = vec2(vUv.x * uUvScaleX, vUv.y * uUvScaleY);
+      vec3 albedo = uBaseColor;
+      if (uUseTex > 0.5) albedo *= texture2D(uTex, uv).rgb;
+      vec3 N = normalize(vNormal);
+      vec3 L = normalize(uMoonDir);
+      float ndl = max(dot(N, L), 0.0);
+      vec3 col = albedo * (uAmbientColor * 1.15 + uMoonColor * ndl * 0.95) + uEmissive;
+      float d = length(vWorldPos - uCamPos);
+      float fogF = clamp(1.0 - exp(-uFogDensity * uFogDensity * d * d), 0.0, 1.0);
+      col = mix(col, uFogColor, fogF) * uExposure;
+      col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), uAlpha);
+    }
+  `;
+
+  const SKY_SAFE_FRAG = `
+    precision mediump float;
+    varying vec3 vDir;
+    uniform vec3 uZenithColor;
+    uniform vec3 uHorizonColor;
+    uniform vec3 uMoonDir;
+    uniform vec3 uMoonColor;
+    void main() {
+      vec3 d = normalize(vDir);
+      float elev = clamp(d.y, 0.0, 1.0);
+      vec3 sky = mix(uHorizonColor, uZenithColor, sqrt(elev));
+      float md = max(dot(d, normalize(uMoonDir)), 0.0);
+      sky += uMoonColor * smoothstep(0.996, 0.999, md) * 1.3;
+      gl_FragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
+    }
+  `;
+
+  function compileShader(gl, type, src, label, errors) {
     const sh = gl.createShader(type);
+    if (!sh) {
+      const msg = label + ': createShader returned null';
+      console.error(msg);
+      if (errors) errors.push(msg);
+      return null;
+    }
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      console.error('Shader compile error:', gl.getShaderInfoLog(sh));
+      const log = gl.getShaderInfoLog(sh) || 'unknown compile error';
+      console.error('Shader compile error [' + label + ']:', log);
+      if (errors) errors.push(label + ': ' + log);
+      gl.deleteShader(sh);
       return null;
     }
     return sh;
   }
 
-  function createProgram(gl, vsSrc, fsSrc) {
-    const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
+  function createProgram(gl, vsSrc, fsSrc, label, errors) {
+    const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, label + '.vs', errors);
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, label + '.fs', errors);
     if (!vs || !fs) return null;
     const prog = gl.createProgram();
+    if (!prog) return null;
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error('Program link error:', gl.getProgramInfoLog(prog));
+      const log = gl.getProgramInfoLog(prog) || 'unknown link error';
+      console.error('Program link error [' + label + ']:', log);
+      if (errors) errors.push(label + ' link: ' + log);
+      gl.deleteProgram(prog);
       return null;
     }
     return prog;
@@ -371,12 +437,20 @@
 
   global.DhabaShaders = {
     createAll(gl) {
-      return {
-        pbr: createProgram(gl, PBR_VERT, PBR_FRAG),
-        sky: createProgram(gl, SKY_VERT, SKY_FRAG),
-        add: createProgram(gl, ADD_VERT, ADD_FRAG),
-        line: createProgram(gl, LINE_VERT, LINE_FRAG)
-      };
+      const errors = [];
+      let pbr = createProgram(gl, PBR_VERT, PBR_FRAG, 'pbr', errors);
+      let usedFallbackPbr = false;
+      if (!pbr) {
+        pbr = createProgram(gl, PBR_VERT, PBR_SAFE_FRAG, 'pbr_safe', errors);
+        usedFallbackPbr = !!pbr;
+      }
+      let sky = createProgram(gl, SKY_VERT, SKY_FRAG, 'sky', errors);
+      if (!sky) {
+        sky = createProgram(gl, SKY_VERT, SKY_SAFE_FRAG, 'sky_safe', errors);
+      }
+      const add = createProgram(gl, ADD_VERT, ADD_FRAG, 'add', errors);
+      const line = createProgram(gl, LINE_VERT, LINE_FRAG, 'line', errors);
+      return { pbr, sky, add, line, errors, usedFallbackPbr };
     }
   };
 })(window);

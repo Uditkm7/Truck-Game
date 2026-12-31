@@ -9,10 +9,12 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.View
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -160,7 +162,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         )
 
         return WebView(context).apply {
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Do NOT force LAYER_TYPE_HARDWARE on WebView — manifest hardwareAccelerated="true"
+            // lets Chromium's GPU compositor present WebGL directly without blanking the canvas
+            // on ColorOS / Mali / Adreno Android WebViews.
             setBackgroundColor(android.graphics.Color.parseColor("#060E18"))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
@@ -174,14 +178,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 allowUniversalAccessFromFileURLs = false
                 cacheMode = WebSettings.LOAD_NO_CACHE
                 mediaPlaybackRequiresUserGesture = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
+                useWideViewPort = false
+                loadWithOverviewMode = false
                 setSupportZoom(false)
                 builtInZoomControls = false
                 displayZoomControls = false
             }
 
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                    val text = "${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})"
+                    when (msg.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -> Log.e("HighwayWebGL", text)
+                        ConsoleMessage.MessageLevel.WARNING -> Log.w("HighwayWebGL", text)
+                        else -> Log.i("HighwayWebGL", text)
+                    }
+                    return true
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
@@ -274,6 +288,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onResume()
         hideSystemBars()
         webView?.onResume()
+        callJs("window.HighwayGame && window.HighwayGame.onAppResume && window.HighwayGame.onAppResume();")
         if (viewModel.uiState.value.tiltSteering) {
             updateTiltRegistration(true)
         }
@@ -288,10 +303,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         webView?.onPause()
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            callJs("window.HighwayGame && window.HighwayGame.onMemoryPressure($level);")
+        // Only downscale during genuine active-app memory pressure, NOT on TRIM_MEMORY_UI_HIDDEN (20)
+        when (level) {
+            TRIM_MEMORY_RUNNING_CRITICAL ->
+                callJs("window.HighwayGame && window.HighwayGame.onMemoryPressure(15);")
+            TRIM_MEMORY_RUNNING_LOW ->
+                callJs("window.HighwayGame && window.HighwayGame.onMemoryPressure(10);")
         }
     }
 

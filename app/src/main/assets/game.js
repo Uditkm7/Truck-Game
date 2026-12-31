@@ -337,8 +337,18 @@
 
   // ---------------- WebGL Initialization (Universal Fallback) ----------------
   const canvas = document.getElementById('glCanvas');
-  const glOpts = { antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false };
-  const gl = canvas.getContext('webgl', glOpts) || canvas.getContext('experimental-webgl', glOpts);
+  const glNoticeEl = document.getElementById('glNotice');
+  function setGlNotice(msg) {
+    if (!glNoticeEl) return;
+    if (msg) { glNoticeEl.textContent = msg; glNoticeEl.style.display = 'block'; }
+    else { glNoticeEl.style.display = 'none'; }
+  }
+
+  const gl =
+    canvas.getContext('webgl', { antialias: false, alpha: false, depth: true, stencil: false, preserveDrawingBuffer: true }) ||
+    canvas.getContext('webgl', { antialias: false, alpha: false }) ||
+    canvas.getContext('experimental-webgl', { antialias: false, alpha: false }) ||
+    canvas.getContext('experimental-webgl');
 
   if (!gl) {
     document.getElementById('fallbackMsg').style.display = 'flex';
@@ -365,6 +375,9 @@
   let pbrLoc = {}, skyLoc = {}, addLoc = {}, lineLoc = {};
   let rainPosBuf = null, rainAlphaBuf = null;
   const audio = new DhabaAudio();
+  let loggedFirstFrame = false;
+  let renderErrorLogged = false;
+  const maxAttribs = Math.min(8, gl.getParameter(gl.MAX_VERTEX_ATTRIBS) || 4);
 
   // WebGL Driver State Cache (Zero redundant bind/useProgram calls!)
   const glCache = { prog: null, mesh: null, tex0: null, tex1: null, blendMode: -1 };
@@ -372,7 +385,15 @@
     glCache.prog = null; glCache.mesh = null; glCache.tex0 = null; glCache.tex1 = null; glCache.blendMode = -1;
   }
   function useProg(prog) {
-    if (glCache.prog !== prog) { gl.useProgram(prog); glCache.prog = prog; glCache.mesh = null; }
+    if (!prog) return false;
+    if (glCache.prog !== prog) {
+      // Disable stale attribute slots before switching programs so deleted chunk VBOs are never read
+      for (let i = 0; i < maxAttribs; i++) gl.disableVertexAttribArray(i);
+      gl.useProgram(prog);
+      glCache.prog = prog;
+      glCache.mesh = null;
+    }
+    return true;
   }
   function bindTex0(t) {
     if (glCache.tex0 !== t) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); glCache.tex0 = t; }
@@ -383,19 +404,21 @@
 
   function cacheUniforms() {
     pbrLoc = {};
-    ['aPos','aNormal','aUv'].forEach((a) => pbrLoc[a] = gl.getAttribLocation(shaders.pbr, a));
-    ['uModel','uViewProj','uNormalMat','uTex','uRoughTex','uUseTex','uUseRoughTex','uBaseColor',
-     'uEmissive','uRoughness','uMetalness','uClearCoat','uWetness','uAlpha','uUvScaleX','uUvScaleY',
-     'uCamPos','uMoonDir','uMoonColor','uAmbientColor','uFogColor','uFogDensity','uExposure',
-     'uShadowTint','uHiTint','uTime','uHeadOrigin','uHeadDir','uHeadPower'].forEach((u) => {
-      pbrLoc[u] = gl.getUniformLocation(shaders.pbr, u);
-    });
-    for (let i = 0; i < 4; i++) {
-      pbrLoc[`uLightPos${i}`] = gl.getUniformLocation(shaders.pbr, `uLightPos[${i}]`);
-      pbrLoc[`uLightCol${i}`] = gl.getUniformLocation(shaders.pbr, `uLightCol[${i}]`);
-      pbrLoc[`uLightRange${i}`] = gl.getUniformLocation(shaders.pbr, `uLightRange[${i}]`);
+    if (shaders.pbr) {
+      ['aPos','aNormal','aUv'].forEach((a) => pbrLoc[a] = gl.getAttribLocation(shaders.pbr, a));
+      ['uModel','uViewProj','uNormalMat','uTex','uRoughTex','uUseTex','uUseRoughTex','uBaseColor',
+       'uEmissive','uRoughness','uMetalness','uClearCoat','uWetness','uAlpha','uUvScaleX','uUvScaleY',
+       'uCamPos','uMoonDir','uMoonColor','uAmbientColor','uFogColor','uFogDensity','uExposure',
+       'uShadowTint','uHiTint','uTime','uHeadOrigin','uHeadDir','uHeadPower'].forEach((u) => {
+        pbrLoc[u] = gl.getUniformLocation(shaders.pbr, u);
+      });
+      for (let i = 0; i < 4; i++) {
+        pbrLoc[`uLightPos${i}`] = gl.getUniformLocation(shaders.pbr, `uLightPos[${i}]`);
+        pbrLoc[`uLightCol${i}`] = gl.getUniformLocation(shaders.pbr, `uLightCol[${i}]`);
+        pbrLoc[`uLightRange${i}`] = gl.getUniformLocation(shaders.pbr, `uLightRange[${i}]`);
+      }
     }
-    skyLoc = {
+    skyLoc = shaders.sky ? {
       aPos: gl.getAttribLocation(shaders.sky, 'aPos'),
       uVP: gl.getUniformLocation(shaders.sky, 'uViewProjNoTrans'),
       uZenith: gl.getUniformLocation(shaders.sky, 'uZenithColor'),
@@ -405,8 +428,8 @@
       uStars: gl.getUniformLocation(shaders.sky, 'uStarVis'),
       uTime: gl.getUniformLocation(shaders.sky, 'uTime'),
       uExp: gl.getUniformLocation(shaders.sky, 'uExposure')
-    };
-    addLoc = {
+    } : {};
+    addLoc = shaders.add ? {
       aPos: gl.getAttribLocation(shaders.add, 'aPos'),
       aUv: gl.getAttribLocation(shaders.add, 'aUv'),
       uModel: gl.getUniformLocation(shaders.add, 'uModel'),
@@ -416,14 +439,14 @@
       uColor: gl.getUniformLocation(shaders.add, 'uColor'),
       uAlpha: gl.getUniformLocation(shaders.add, 'uAlpha'),
       uFadePow: gl.getUniformLocation(shaders.add, 'uFadePow')
-    };
-    lineLoc = {
+    } : {};
+    lineLoc = shaders.line ? {
       aPos: gl.getAttribLocation(shaders.line, 'aPos'),
       aAlpha: gl.getAttribLocation(shaders.line, 'aAlpha'),
       uVP: gl.getUniformLocation(shaders.line, 'uViewProj'),
       uColor: gl.getUniformLocation(shaders.line, 'uColor'),
       uGlobalAlpha: gl.getUniformLocation(shaders.line, 'uGlobalAlpha')
-    };
+    } : {};
   }
 
   // Pooled Road Chunks
@@ -471,26 +494,43 @@
 
   function initGpuResources() {
     resetGlCache();
-    shaders = DhabaShaders.createAll(gl);
-    tex = DhabaTextures.createAll(gl);
-    meshes = {
-      box: createBoxMesh(gl, 1, 1, 1),
-      quadV: createQuadMesh(gl, 1, 1, false),
-      quadH: createQuadMesh(gl, 1, 1, true),
-      wheel: createCylinderMesh(gl, 0.56, 0.56, 0.34, 12, true),
-      cone: createCylinderMesh(gl, 0.08, 0.30, 0.68, 7, false),
-      pole: createCylinderMesh(gl, 0.09, 0.12, 1.0, 6, false),
-      pine: createCylinderMesh(gl, 0.0, 1.6, 5.2, 6, false),
-      sky: createSkyCube(gl)
-    };
-    cacheUniforms();
-    rainPosBuf = gl.createBuffer();
-    rainAlphaBuf = gl.createBuffer();
-    chunks.length = 0;
-    for (let i = 0; i < CHUNK_COUNT; i++) {
-      const ch = { idx: -1, dStart: 0, road: null, cliffL: null, cliffR: null, trees: [] };
-      populateChunk(ch, i - 1);
-      chunks.push(ch);
+    try {
+      shaders = DhabaShaders.createAll(gl);
+      if (shaders.usedFallbackPbr) {
+        console.warn('Using fallback PBR shader for compatibility');
+      }
+      if (!shaders.pbr) {
+        const msg = 'Shader error: ' + ((shaders.errors && shaders.errors.join(' | ')) || 'PBR missing');
+        console.error(msg);
+        setGlNotice(msg);
+      } else {
+        setGlNotice('');
+      }
+      tex = DhabaTextures.createAll(gl);
+      meshes = {
+        box: createBoxMesh(gl, 1, 1, 1),
+        quadV: createQuadMesh(gl, 1, 1, false),
+        quadH: createQuadMesh(gl, 1, 1, true),
+        wheel: createCylinderMesh(gl, 0.56, 0.56, 0.34, 12, true),
+        cone: createCylinderMesh(gl, 0.08, 0.30, 0.68, 7, false),
+        pole: createCylinderMesh(gl, 0.09, 0.12, 1.0, 6, false),
+        pine: createCylinderMesh(gl, 0.0, 1.6, 5.2, 6, false),
+        sky: createSkyCube(gl)
+      };
+      cacheUniforms();
+      rainPosBuf = gl.createBuffer();
+      rainAlphaBuf = gl.createBuffer();
+      chunks.length = 0;
+      for (let i = 0; i < CHUNK_COUNT; i++) {
+        const ch = { idx: -1, dStart: 0, road: null, cliffL: null, cliffR: null, trees: [] };
+        populateChunk(ch, i - 1);
+        chunks.push(ch);
+      }
+      loggedFirstFrame = false;
+      console.log('WebGL init OK | renderer:', gl.getParameter(gl.RENDERER), '| glErr:', gl.getError(), '| pbr:', !!shaders.pbr, 'sky:', !!shaders.sky, 'add:', !!shaders.add, 'line:', !!shaders.line);
+    } catch (e) {
+      console.error('initGpuResources failed:', e && (e.stack || e.message || e));
+      setGlNotice('3D Init Error: ' + (e && e.message ? e.message : String(e)));
     }
   }
 
@@ -498,9 +538,13 @@
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     contextLost = true;
+    console.warn('WebGL context lost');
+    setGlNotice('Restoring 3D graphics...');
   }, false);
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
+    console.log('WebGL context restored');
+    setGlNotice('');
     initGpuResources();
     resize();
   }, false);
@@ -676,17 +720,26 @@
   }
 
   // ---------------- Dynamic Resolution Resize ----------------
+  let lastViewW = 0, lastViewH = 0, lastEffDpr = 0;
   function resize() {
     const q = QUALITY[state.qualityKey] || QUALITY.BALANCED;
     const baseDpr = Math.min(window.devicePixelRatio || 1, q.dprCap);
     const effDpr = Math.max(0.55, baseDpr * state.drsScale);
-    const w = Math.max(1, Math.floor(window.innerWidth * effDpr));
-    const h = Math.max(1, Math.floor(window.innerHeight * effDpr));
+    const cw = canvas.clientWidth || window.innerWidth || 1;
+    const ch = canvas.clientHeight || window.innerHeight || 1;
+    lastViewW = cw; lastViewH = ch; lastEffDpr = effDpr;
+    const w = Math.max(1, Math.floor(cw * effDpr));
+    const h = Math.max(1, Math.floor(ch * effDpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
-      gl.viewport(0, 0, canvas.width, canvas.height);
     }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  function syncCanvasSize() {
+    const cw = canvas.clientWidth || window.innerWidth || 1;
+    const ch = canvas.clientHeight || window.innerHeight || 1;
+    if (cw !== lastViewW || ch !== lastViewH) resize();
   }
   window.addEventListener('resize', resize);
   resize();
@@ -695,9 +748,11 @@
   function bindMesh(loc, mesh) {
     if (glCache.mesh === mesh) return;
     glCache.mesh = mesh;
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vPos);
-    gl.enableVertexAttribArray(loc.aPos);
-    gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    if (loc.aPos !== undefined && loc.aPos >= 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vPos);
+      gl.enableVertexAttribArray(loc.aPos);
+      gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    }
     if (loc.aNormal !== undefined && loc.aNormal >= 0) {
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vNorm);
       gl.enableVertexAttribArray(loc.aNormal);
@@ -714,28 +769,28 @@
   function drawPbr(mesh, x, y, z, rx, ry, rz, sx, sy, sz, col, em, rough, metal, coat, texObj, roughTexObj) {
     M4.trs(matModel, x, y, z, rx, ry, rz, sx, sy, sz);
     M4.normalFromMat4(matNorm, matModel);
-    gl.uniformMatrix4fv(pbrLoc.uModel, false, matModel);
-    gl.uniformMatrix3fv(pbrLoc.uNormalMat, false, matNorm);
-    gl.uniform3f(pbrLoc.uBaseColor, col[0], col[1], col[2]);
-    gl.uniform3f(pbrLoc.uEmissive, em[0], em[1], em[2]);
-    gl.uniform1f(pbrLoc.uRoughness, rough);
-    gl.uniform1f(pbrLoc.uMetalness, metal);
-    gl.uniform1f(pbrLoc.uClearCoat, coat);
-    gl.uniform1f(pbrLoc.uAlpha, 1.0);
-    gl.uniform1f(pbrLoc.uUvScaleX, 1.0);
-    gl.uniform1f(pbrLoc.uUvScaleY, 1.0);
-    if (texObj) {
+    if (pbrLoc.uModel) gl.uniformMatrix4fv(pbrLoc.uModel, false, matModel);
+    if (pbrLoc.uNormalMat) gl.uniformMatrix3fv(pbrLoc.uNormalMat, false, matNorm);
+    if (pbrLoc.uBaseColor) gl.uniform3f(pbrLoc.uBaseColor, col[0], col[1], col[2]);
+    if (pbrLoc.uEmissive) gl.uniform3f(pbrLoc.uEmissive, em[0], em[1], em[2]);
+    if (pbrLoc.uRoughness) gl.uniform1f(pbrLoc.uRoughness, rough);
+    if (pbrLoc.uMetalness) gl.uniform1f(pbrLoc.uMetalness, metal);
+    if (pbrLoc.uClearCoat) gl.uniform1f(pbrLoc.uClearCoat, coat);
+    if (pbrLoc.uAlpha) gl.uniform1f(pbrLoc.uAlpha, 1.0);
+    if (pbrLoc.uUvScaleX) gl.uniform1f(pbrLoc.uUvScaleX, 1.0);
+    if (pbrLoc.uUvScaleY) gl.uniform1f(pbrLoc.uUvScaleY, 1.0);
+    if (texObj && pbrLoc.uTex) {
       bindTex0(texObj);
       gl.uniform1i(pbrLoc.uTex, 0);
-      gl.uniform1f(pbrLoc.uUseTex, 1.0);
-    } else {
+      if (pbrLoc.uUseTex) gl.uniform1f(pbrLoc.uUseTex, 1.0);
+    } else if (pbrLoc.uUseTex) {
       gl.uniform1f(pbrLoc.uUseTex, 0.0);
     }
-    if (roughTexObj) {
+    if (roughTexObj && pbrLoc.uRoughTex) {
       bindTex1(roughTexObj);
       gl.uniform1i(pbrLoc.uRoughTex, 1);
-      gl.uniform1f(pbrLoc.uUseRoughTex, 1.0);
-    } else {
+      if (pbrLoc.uUseRoughTex) gl.uniform1f(pbrLoc.uUseRoughTex, 1.0);
+    } else if (pbrLoc.uUseRoughTex) {
       gl.uniform1f(pbrLoc.uUseRoughTex, 0.0);
     }
     bindMesh(pbrLoc, mesh);
@@ -1088,7 +1143,15 @@
 
   // ---------------- Main Render Loop (Culled + LOD + Zero-Allocation) ----------------
   function render() {
-    if (contextLost || !shaders || !meshes) return;
+    if (contextLost || gl.isContextLost()) {
+      if (!contextLost) {
+        contextLost = true;
+        setGlNotice('Restoring 3D graphics...');
+      }
+      return;
+    }
+    if (!shaders || !shaders.pbr || !meshes) return;
+    syncCanvasSize();
 
     const q = QUALITY[state.qualityKey] || QUALITY.BALANCED;
     const tYaw = roadYaw(state.dist), tPitch = roadPitch(state.dist);
@@ -1123,28 +1186,38 @@
     viewNoT[12] = viewNoT[13] = viewNoT[14] = 0;
     M4.mul(matVPNoTrans, matProj, viewNoT);
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.colorMask(true, true, true, true);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
     gl.clearColor(curW.fog[0], curW.fog[1], curW.fog[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
-    gl.disable(gl.CULL_FACE);
 
-    // 1) HDRI Sky Dome
-    gl.depthMask(false);
-    useProg(shaders.sky);
-    gl.uniformMatrix4fv(skyLoc.uVP, false, matVPNoTrans);
-    gl.uniform3fv(skyLoc.uZenith, curW.zenith);
-    gl.uniform3fv(skyLoc.uHorizon, curW.horizon);
-    gl.uniform3fv(skyLoc.uMoonDir, moonDir);
-    gl.uniform3fv(skyLoc.uMoonCol, curW.moonCol);
-    gl.uniform1f(skyLoc.uStars, curW.stars);
-    gl.uniform1f(skyLoc.uTime, state.time);
-    gl.uniform1f(skyLoc.uExp, curW.exposure);
-    gl.bindBuffer(gl.ARRAY_BUFFER, meshes.sky.vBuf);
-    gl.enableVertexAttribArray(skyLoc.aPos);
-    gl.vertexAttribPointer(skyLoc.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshes.sky.iBuf);
-    gl.drawElements(gl.TRIANGLES, meshes.sky.count, gl.UNSIGNED_SHORT, 0);
-    gl.depthMask(true);
+    // 1) HDRI Sky Dome (LEQUAL required because SKY_VERT outputs z/w = 1.0)
+    if (shaders.sky && skyLoc.aPos >= 0) {
+      gl.depthMask(false);
+      gl.depthFunc(gl.LEQUAL);
+      useProg(shaders.sky);
+      if (skyLoc.uVP) gl.uniformMatrix4fv(skyLoc.uVP, false, matVPNoTrans);
+      if (skyLoc.uZenith) gl.uniform3fv(skyLoc.uZenith, curW.zenith);
+      if (skyLoc.uHorizon) gl.uniform3fv(skyLoc.uHorizon, curW.horizon);
+      if (skyLoc.uMoonDir) gl.uniform3fv(skyLoc.uMoonDir, moonDir);
+      if (skyLoc.uMoonCol) gl.uniform3fv(skyLoc.uMoonCol, curW.moonCol);
+      if (skyLoc.uStars) gl.uniform1f(skyLoc.uStars, curW.stars);
+      if (skyLoc.uTime) gl.uniform1f(skyLoc.uTime, state.time);
+      if (skyLoc.uExp) gl.uniform1f(skyLoc.uExp, curW.exposure);
+      gl.bindBuffer(gl.ARRAY_BUFFER, meshes.sky.vBuf);
+      gl.enableVertexAttribArray(skyLoc.aPos);
+      gl.vertexAttribPointer(skyLoc.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshes.sky.iBuf);
+      gl.drawElements(gl.TRIANGLES, meshes.sky.count, gl.UNSIGNED_SHORT, 0);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+    }
 
     // 2) Collect Nearest 4 Dynamic Point Lights (Zero allocation)
     lightPos.fill(-100); lightCol.fill(0); lightRange.fill(0);
@@ -1179,28 +1252,28 @@
 
     // 3) PBR Shader Pass
     useProg(shaders.pbr);
-    gl.uniformMatrix4fv(pbrLoc.uViewProj, false, matVP);
-    gl.uniform3fv(pbrLoc.uCamPos, camPos);
-    gl.uniform3fv(pbrLoc.uMoonDir, moonDir);
-    gl.uniform3fv(pbrLoc.uMoonColor, curW.moonCol);
-    gl.uniform3fv(pbrLoc.uAmbientColor, curW.ambient);
-    gl.uniform3fv(pbrLoc.uFogColor, curW.fog);
-    gl.uniform1f(pbrLoc.uFogDensity, curW.fogDensity);
-    gl.uniform1f(pbrLoc.uExposure, curW.exposure);
-    gl.uniform3fv(pbrLoc.uShadowTint, curW.shadowTint);
-    gl.uniform3fv(pbrLoc.uHiTint, curW.hiTint);
-    gl.uniform1f(pbrLoc.uTime, state.time);
-    gl.uniform1f(pbrLoc.uWetness, curW.wetness);
+    if (pbrLoc.uViewProj) gl.uniformMatrix4fv(pbrLoc.uViewProj, false, matVP);
+    if (pbrLoc.uCamPos) gl.uniform3fv(pbrLoc.uCamPos, camPos);
+    if (pbrLoc.uMoonDir) gl.uniform3fv(pbrLoc.uMoonDir, moonDir);
+    if (pbrLoc.uMoonColor) gl.uniform3fv(pbrLoc.uMoonColor, curW.moonCol);
+    if (pbrLoc.uAmbientColor) gl.uniform3fv(pbrLoc.uAmbientColor, curW.ambient);
+    if (pbrLoc.uFogColor) gl.uniform3fv(pbrLoc.uFogColor, curW.fog);
+    if (pbrLoc.uFogDensity) gl.uniform1f(pbrLoc.uFogDensity, curW.fogDensity);
+    if (pbrLoc.uExposure) gl.uniform1f(pbrLoc.uExposure, curW.exposure);
+    if (pbrLoc.uShadowTint) gl.uniform3fv(pbrLoc.uShadowTint, curW.shadowTint);
+    if (pbrLoc.uHiTint) gl.uniform3fv(pbrLoc.uHiTint, curW.hiTint);
+    if (pbrLoc.uTime) gl.uniform1f(pbrLoc.uTime, state.time);
+    if (pbrLoc.uWetness) gl.uniform1f(pbrLoc.uWetness, curW.wetness);
     for (let i = 0; i < 4; i++) {
-      gl.uniform3f(pbrLoc[`uLightPos${i}`], lightPos[i * 3], lightPos[i * 3 + 1], lightPos[i * 3 + 2]);
-      gl.uniform3f(pbrLoc[`uLightCol${i}`], lightCol[i * 3], lightCol[i * 3 + 1], lightCol[i * 3 + 2]);
-      gl.uniform1f(pbrLoc[`uLightRange${i}`], lightRange[i]);
+      if (pbrLoc[`uLightPos${i}`]) gl.uniform3f(pbrLoc[`uLightPos${i}`], lightPos[i * 3], lightPos[i * 3 + 1], lightPos[i * 3 + 2]);
+      if (pbrLoc[`uLightCol${i}`]) gl.uniform3f(pbrLoc[`uLightCol${i}`], lightCol[i * 3], lightCol[i * 3 + 1], lightCol[i * 3 + 2]);
+      if (pbrLoc[`uLightRange${i}`]) gl.uniform1f(pbrLoc[`uLightRange${i}`], lightRange[i]);
     }
     toWorldOut(headOrig, tX, tY, tZ, tYaw, 0, 1.35, -3.5);
     headFwd[0] = -Math.sin(tYaw); headFwd[1] = -0.09; headFwd[2] = -Math.cos(tYaw);
-    gl.uniform3fv(pbrLoc.uHeadOrigin, headOrig);
-    gl.uniform3fv(pbrLoc.uHeadDir, headFwd);
-    gl.uniform1f(pbrLoc.uHeadPower, state.highBeam ? 2.85 : 1.65);
+    if (pbrLoc.uHeadOrigin) gl.uniform3fv(pbrLoc.uHeadOrigin, headOrig);
+    if (pbrLoc.uHeadDir) gl.uniform3fv(pbrLoc.uHeadDir, headFwd);
+    if (pbrLoc.uHeadPower) gl.uniform1f(pbrLoc.uHeadPower, state.highBeam ? 2.85 : 1.65);
 
     // 4) Culled Highway Chunks, Cliffs, Props & Dhabas
     for (let ci = 0; ci < chunks.length; ci++) {
@@ -1283,82 +1356,87 @@
       drawIndianTruck(tX, tY, tZ, tYaw, tPitch + state.pitch, state.roll, C_PLAYER_CAB, true, input.brake ? 1 : 0, state.steerAngle, state.wheelSpin, 0);
     }
 
-    // 7) Contact AO Shadows
-    gl.enable(gl.BLEND);
-    gl.depthMask(false);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    useProg(shaders.add);
-    gl.uniformMatrix4fv(addLoc.uVP, false, matVP);
-    if (state.cameraMode !== 2 || state.mode === 'MENU') {
-      drawAddQuad(meshes.quadH, tX, roadY(state.dist) + 0.04, tZ, 0, tYaw, 0, 3.8, 1, 8.6, C_BLACK, 0.92, tex.shadow);
-    }
-    for (let i = 0; i < traffic.length; i++) {
-      const v = traffic[i], relD = v.d - state.dist;
-      if (relD < -20 || relD > 190) continue;
-      drawAddQuad(meshes.quadH, roadX(v.d) + v.laneX, roadY(v.d) + 0.04, -v.d, 0, roadYaw(v.d), 0, v.isTruck ? 3.5 : 2.7, 1, v.isTruck ? 8.2 : 5.4, C_BLACK, 0.85, tex.shadow);
-    }
-
-    // 8) Additive Volumetric Headlight Cones, Wet Reflections & Glow Halos
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    const beamLen = state.highBeam ? 36 : 22;
-    const beamAlpha = (state.highBeam ? 0.24 : 0.16) * (0.65 + curW.fogDensity * 42);
-    for (let layer = 0; layer < q.beamLayers; layer++) {
-      const sc = layer === 0 ? 1.0 : 1.48, al = layer === 0 ? beamAlpha : beamAlpha * 0.42;
-      toWorldOut(tmpW, tX, tY, tZ, tYaw, -0.82, 0.92, -3.7 - beamLen * 0.5);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0.03, tYaw, 0, 3.6 * sc, 1, beamLen, C_BEAM, al, null, 1.55);
-      toWorldOut(tmpW, tX, tY, tZ, tYaw,  0.82, 0.92, -3.7 - beamLen * 0.5);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0.03, tYaw, 0, 3.6 * sc, 1, beamLen, C_BEAM, al, null, 1.55);
-    }
-    if (curW.wetness > 0.15 && (state.cameraMode !== 2 || state.mode === 'MENU')) {
-      const refA = (input.brake ? 0.62 : 0.34) * curW.wetness, baseY = roadY(state.dist);
-      toWorldOut(tmpW, tX, baseY, tZ, tYaw, -0.88, 0.06, 5.2);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, tYaw, 0, 1.15, 1, 5.2, C_REFL_RED, refA, tex.redGlow);
-      toWorldOut(tmpW, tX, baseY, tZ, tYaw,  0.88, 0.06, 5.2);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, tYaw, 0, 1.15, 1, 5.2, C_REFL_RED, refA, tex.redGlow);
-    }
-    for (let i = 0; i < traffic.length; i++) {
-      const v = traffic[i];
-      if (v.sameLane || v.d < state.dist - 6 || v.d > state.dist + 210) continue;
-      const vy = roadY(v.d), vx = roadX(v.d) + v.laneX, vyw = roadYaw(v.d), boost = v.dipperFlash > 0 ? 1.55 : 1.0;
-      toWorldOut(tmpW, vx, vy, -v.d, vyw, -0.78, 1.05, 3.8);
-      drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, vyw, 0, 2.5 * boost, 2.5 * boost, 1, C_HEAD_COL, 0.72, tex.whiteGlow);
-      toWorldOut(tmpW, vx, vy, -v.d, vyw,  0.78, 1.05, 3.8);
-      drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, vyw, 0, 2.5 * boost, 2.5 * boost, 1, C_HEAD_COL, 0.72, tex.whiteGlow);
-      if (curW.wetness > 0.2) drawAddQuad(meshes.quadH, vx, vy + 0.07, -v.d + 9.5, 0, vyw, 0, 3.6, 1, 14.0, C_REFL_WHT, 0.34 * curW.wetness, tex.whiteGlow);
-    }
-    for (let ci = 0; ci < chunks.length; ci++) {
-      const ch = chunks[ci], chDist = ch.dStart - state.dist;
-      if (chDist + CHUNK_LEN < -20 || chDist > q.cullDist) continue;
-      if (ch.hasLamp && chDist < 260) {
-        const ld = ch.dStart + 28, lx = roadX(ld) + 4.9, ly = roadY(ld);
-        drawAddQuad(meshes.quadV, lx, ly + 7.25, -ld, 0, 0, 0, 4.4, 4.4, 1, C_AMB_COL, 0.52, tex.amberGlow);
-        if (curW.wetness > 0.2) drawAddQuad(meshes.quadH, lx - 1.2, ly + 0.06, -ld, 0, 0, 0, 6.2, 1, 10.5, C_REFL_AMB, 0.24 * curW.wetness, tex.amberGlow);
+    // 7) Contact AO Shadows & 8) Additive Volumetric Cones
+    if (shaders.add) {
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      useProg(shaders.add);
+      if (addLoc.uVP) gl.uniformMatrix4fv(addLoc.uVP, false, matVP);
+      if (state.cameraMode !== 2 || state.mode === 'MENU') {
+        drawAddQuad(meshes.quadH, tX, roadY(state.dist) + 0.04, tZ, 0, tYaw, 0, 3.8, 1, 8.6, C_BLACK, 0.92, tex.shadow);
       }
-      if (!ch.isDhaba) continue;
-      const dd = ch.dStart + 28, dx = roadX(dd), dy = roadY(dd), dw = roadYaw(dd);
-      toWorldOut(tmpW, dx, dy, -dd, dw, -7.2, 0.09, 0);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 5.4, 1, 20.0, C_GREEN_BAY, 0.42 + 0.16 * Math.sin(state.time * 4.0), tex.greenGlow);
-      const bulbStep = state.qualityKey === 'LOW' ? 4.0 : 2.0;
-      for (let b = -6; b <= 6; b += bulbStep) {
-        toWorldOut(tmpW, dx, dy, -dd, dw, -8.7, 3.62 + Math.sin(state.time * 3 + b) * 0.04, b);
-        drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 1.75, 1.75, 1, C_HALO_AMB, 0.78, tex.amberGlow);
+      for (let i = 0; i < traffic.length; i++) {
+        const v = traffic[i], relD = v.d - state.dist;
+        if (relD < -20 || relD > 190) continue;
+        drawAddQuad(meshes.quadH, roadX(v.d) + v.laneX, roadY(v.d) + 0.04, -v.d, 0, roadYaw(v.d), 0, v.isTruck ? 3.5 : 2.7, 1, v.isTruck ? 8.2 : 5.4, C_BLACK, 0.85, tex.shadow);
       }
-      toWorldOut(tmpW, dx, dy, -dd, dw, -4.5, 0.07, 0);
-      drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 11.5, 1, 24.0, C_REFL_AMB, 0.32 * curW.wetness, tex.amberGlow);
-    }
 
-    // Tire Water-Spray Particles
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    for (let i = 0; i < MAX_SPRAY; i++) {
-      const sp = sprayPool[i];
-      if (!sp.active) continue;
-      const lifeT = sp.life / sp.maxLife;
-      const s = sp.size * (0.6 + lifeT * 1.4);
-      drawAddQuad(meshes.quadV, sp.x, sp.y, sp.z, 0, tYaw, 0, s, s, 1, C_SPRAY, (1.0 - lifeT) * 0.36, tex.spray);
+      // 8) Additive Volumetric Headlight Cones, Wet Reflections & Glow Halos
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      const beamLen = state.highBeam ? 36 : 22;
+      const beamAlpha = (state.highBeam ? 0.24 : 0.16) * (0.65 + curW.fogDensity * 42);
+      for (let layer = 0; layer < q.beamLayers; layer++) {
+        const sc = layer === 0 ? 1.0 : 1.48, al = layer === 0 ? beamAlpha : beamAlpha * 0.42;
+        toWorldOut(tmpW, tX, tY, tZ, tYaw, -0.82, 0.92, -3.7 - beamLen * 0.5);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0.03, tYaw, 0, 3.6 * sc, 1, beamLen, C_BEAM, al, null, 1.55);
+        toWorldOut(tmpW, tX, tY, tZ, tYaw,  0.82, 0.92, -3.7 - beamLen * 0.5);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0.03, tYaw, 0, 3.6 * sc, 1, beamLen, C_BEAM, al, null, 1.55);
+      }
+      if (curW.wetness > 0.15 && (state.cameraMode !== 2 || state.mode === 'MENU')) {
+        const refA = (input.brake ? 0.62 : 0.34) * curW.wetness, baseY = roadY(state.dist);
+        toWorldOut(tmpW, tX, baseY, tZ, tYaw, -0.88, 0.06, 5.2);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, tYaw, 0, 1.15, 1, 5.2, C_REFL_RED, refA, tex.redGlow);
+        toWorldOut(tmpW, tX, baseY, tZ, tYaw,  0.88, 0.06, 5.2);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, tYaw, 0, 1.15, 1, 5.2, C_REFL_RED, refA, tex.redGlow);
+      }
+      for (let i = 0; i < traffic.length; i++) {
+        const v = traffic[i];
+        if (v.sameLane || v.d < state.dist - 6 || v.d > state.dist + 210) continue;
+        const vy = roadY(v.d), vx = roadX(v.d) + v.laneX, vyw = roadYaw(v.d), boost = v.dipperFlash > 0 ? 1.55 : 1.0;
+        toWorldOut(tmpW, vx, vy, -v.d, vyw, -0.78, 1.05, 3.8);
+        drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, vyw, 0, 2.5 * boost, 2.5 * boost, 1, C_HEAD_COL, 0.72, tex.whiteGlow);
+        toWorldOut(tmpW, vx, vy, -v.d, vyw,  0.78, 1.05, 3.8);
+        drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, vyw, 0, 2.5 * boost, 2.5 * boost, 1, C_HEAD_COL, 0.72, tex.whiteGlow);
+        if (curW.wetness > 0.2) drawAddQuad(meshes.quadH, vx, vy + 0.07, -v.d + 9.5, 0, vyw, 0, 3.6, 1, 14.0, C_REFL_WHT, 0.34 * curW.wetness, tex.whiteGlow);
+      }
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const ch = chunks[ci], chDist = ch.dStart - state.dist;
+        if (chDist + CHUNK_LEN < -20 || chDist > q.cullDist) continue;
+        if (ch.hasLamp && chDist < 260) {
+          const ld = ch.dStart + 28, lx = roadX(ld) + 4.9, ly = roadY(ld);
+          drawAddQuad(meshes.quadV, lx, ly + 7.25, -ld, 0, 0, 0, 4.4, 4.4, 1, C_AMB_COL, 0.52, tex.amberGlow);
+          if (curW.wetness > 0.2) drawAddQuad(meshes.quadH, lx - 1.2, ly + 0.06, -ld, 0, 0, 0, 6.2, 1, 10.5, C_REFL_AMB, 0.24 * curW.wetness, tex.amberGlow);
+        }
+        if (!ch.isDhaba) continue;
+        const dd = ch.dStart + 28, dx = roadX(dd), dy = roadY(dd), dw = roadYaw(dd);
+        toWorldOut(tmpW, dx, dy, -dd, dw, -7.2, 0.09, 0);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 5.4, 1, 20.0, C_GREEN_BAY, 0.42 + 0.16 * Math.sin(state.time * 4.0), tex.greenGlow);
+        const bulbStep = state.qualityKey === 'LOW' ? 4.0 : 2.0;
+        for (let b = -6; b <= 6; b += bulbStep) {
+          toWorldOut(tmpW, dx, dy, -dd, dw, -8.7, 3.62 + Math.sin(state.time * 3 + b) * 0.04, b);
+          drawAddQuad(meshes.quadV, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 1.75, 1.75, 1, C_HALO_AMB, 0.78, tex.amberGlow);
+        }
+        toWorldOut(tmpW, dx, dy, -dd, dw, -4.5, 0.07, 0);
+        drawAddQuad(meshes.quadH, tmpW[0], tmpW[1], tmpW[2], 0, dw, 0, 11.5, 1, 24.0, C_REFL_AMB, 0.32 * curW.wetness, tex.amberGlow);
+      }
+
+      // Tire Water-Spray Particles
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      for (let i = 0; i < MAX_SPRAY; i++) {
+        const sp = sprayPool[i];
+        if (!sp.active) continue;
+        const lifeT = sp.life / sp.maxLife;
+        const s = sp.size * (0.6 + lifeT * 1.4);
+        drawAddQuad(meshes.quadV, sp.x, sp.y, sp.z, 0, tYaw, 0, s, s, 1, C_SPRAY, (1.0 - lifeT) * 0.36, tex.spray);
+      }
     }
 
     // 9) Rain Streaks (Single batched GL_LINES draw call!)
-    if (curW.rain > 0.04) {
+    if (shaders.line && curW.rain > 0.04) {
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       const rc = Math.floor(q.rainCount * curW.rain);
       const slantX = -0.35 - state.steerAngle * 0.3, slantZ = 0.55 + Math.max(0, state.speed) * 0.032;
       for (let i = 0; i < rc; i++) {
@@ -1368,9 +1446,9 @@
         rainAlphaArr[i * 2] = 0.08; rainAlphaArr[i * 2 + 1] = 0.58;
       }
       useProg(shaders.line);
-      gl.uniformMatrix4fv(lineLoc.uVP, false, matVP);
-      gl.uniform3f(lineLoc.uColor, 0.72, 0.84, 0.96);
-      gl.uniform1f(lineLoc.uGlobalAlpha, 0.42 * curW.rain);
+      if (lineLoc.uVP) gl.uniformMatrix4fv(lineLoc.uVP, false, matVP);
+      if (lineLoc.uColor) gl.uniform3f(lineLoc.uColor, 0.72, 0.84, 0.96);
+      if (lineLoc.uGlobalAlpha) gl.uniform1f(lineLoc.uGlobalAlpha, 0.42 * curW.rain);
       gl.bindBuffer(gl.ARRAY_BUFFER, rainPosBuf);
       gl.bufferData(gl.ARRAY_BUFFER, rainPosArr.subarray(0, rc * 6), gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(lineLoc.aPos);
@@ -1384,6 +1462,10 @@
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    if (!loggedFirstFrame) {
+      loggedFirstFrame = true;
+      console.log('First frame drawn | canvas:', canvas.width + 'x' + canvas.height, '| css:', canvas.clientWidth + 'x' + canvas.clientHeight, '| glErr:', gl.getError());
+    }
   }
 
   // ---------------- Animation Loop ----------------
@@ -1394,7 +1476,15 @@
     const dt = clamp(rawMs * 0.001, 0.001, 0.05);
     updateDrsGovernor(ts, rawMs);
     if (state.mode !== 'PAUSED') update(dt);
-    render();
+    try {
+      render();
+    } catch (e) {
+      if (!renderErrorLogged) {
+        renderErrorLogged = true;
+        console.error('render() error:', e && (e.stack || e.message || e));
+        setGlNotice('3D Render Error: ' + (e && e.message ? e.message : String(e)));
+      }
+    }
     requestAnimationFrame(frame);
   }
 
@@ -1431,11 +1521,27 @@
     setHaptics(on) { state.hapticsOn = !!on; pushTelemetry(true); },
     setAutoDrs(on) { state.autoDrs = !!on; if (!on) { state.drsScale = 1.0; resize(); } pushTelemetry(true); },
     onMemoryPressure(level) {
-      // Aggressive instant downscale when Android flags low memory/thermal pressure
+      // Aggressive instant downscale when Android flags genuine active low memory pressure
       if (level >= 15) {
         state.qualityKey = 'LOW'; state.drsScale = 0.65; resize();
       } else if (level >= 10 && state.drsScale > 0.78) {
         state.drsScale = 0.78; resize();
+      }
+      pushTelemetry(true);
+    },
+    onAppResume() {
+      lastTs = performance.now();
+      resetGlCache();
+      if (gl.isContextLost()) {
+        contextLost = true;
+        setGlNotice('Restoring 3D graphics...');
+      } else {
+        if (contextLost) {
+          contextLost = false;
+          setGlNotice('');
+          initGpuResources();
+        }
+        resize();
       }
       pushTelemetry(true);
     },
