@@ -20,6 +20,12 @@
       this.hornOscs = [];
       this.hornGain = null;
       this.hornActive = false;
+      this.noiseBuf = null;
+      this.rumbleOsc = null;
+      this.rumbleGain = null;
+      this.skidSource = null;
+      this.skidFilter = null;
+      this.skidGain = null;
       this.master = null;
     }
 
@@ -72,6 +78,7 @@
           b2 = 0.950 * b2 + white * 0.048;
           data[i] = (b0 + b1 + b2 + white * 0.14) * 0.7;
         }
+        this.noiseBuf = noiseBuf;
         this.rainSource = this.ctx.createBufferSource();
         this.rainSource.buffer = noiseBuf;
         this.rainSource.loop = true;
@@ -89,6 +96,35 @@
         this.rainGain.connect(this.master);
         this.rainSource.start();
 
+        // --- Road-Edge Rumble Strip Buzz (continuous 54Hz buzz modulated silently until needed) ---
+        this.rumbleOsc = this.ctx.createOscillator();
+        this.rumbleOsc.type = 'sawtooth';
+        this.rumbleOsc.frequency.value = 54;
+        const rumbleFilt = this.ctx.createBiquadFilter();
+        rumbleFilt.type = 'lowpass';
+        rumbleFilt.frequency.value = 160;
+        this.rumbleGain = this.ctx.createGain();
+        this.rumbleGain.gain.value = 0.0001;
+        this.rumbleOsc.connect(rumbleFilt);
+        rumbleFilt.connect(this.rumbleGain);
+        this.rumbleGain.connect(this.master);
+        this.rumbleOsc.start();
+
+        // --- Tire Skid / Gravel Drift Noise ---
+        this.skidSource = this.ctx.createBufferSource();
+        this.skidSource.buffer = noiseBuf;
+        this.skidSource.loop = true;
+        this.skidFilter = this.ctx.createBiquadFilter();
+        this.skidFilter.type = 'bandpass';
+        this.skidFilter.frequency.value = 1350;
+        this.skidFilter.Q.value = 3.2;
+        this.skidGain = this.ctx.createGain();
+        this.skidGain.gain.value = 0.0001;
+        this.skidSource.connect(this.skidFilter);
+        this.skidFilter.connect(this.skidGain);
+        this.skidGain.connect(this.master);
+        this.skidSource.start();
+
         this.unlocked = true;
       } catch (e) {
         console.warn('WebAudio init skipped:', e);
@@ -102,16 +138,18 @@
       }
     }
 
-    update(speedKmh, throttle, inCabin, rainLevel, isPlaying) {
+    update(speedKmh, throttle, inCabin, rainLevel, isPlaying, rpmOverride) {
       if (!this.unlocked || !this.ctx || !this.enabled) return;
       const now = this.ctx.currentTime;
-      const rpmNorm = Math.min(1.0, (speedKmh % 26) / 26 * 0.55 + (speedKmh / 115) * 0.45);
-      const baseFreq = 38 + rpmNorm * 62 + throttle * 16;
-      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.08);
-      this.engineOsc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.08);
-      this.engineFilter.frequency.setTargetAtTime(inCabin ? 150 + rpmNorm * 180 : 210 + rpmNorm * 320, now, 0.08);
-      const engVol = isPlaying ? (0.09 + throttle * 0.09 + (speedKmh / 120) * 0.06) : 0.035;
-      this.engineGain.gain.setTargetAtTime(engVol, now, 0.12);
+      const rpmNorm = (typeof rpmOverride === 'number' && isFinite(rpmOverride))
+        ? Math.max(0.05, Math.min(1.0, rpmOverride))
+        : Math.min(1.0, (speedKmh % 26) / 26 * 0.55 + (speedKmh / 115) * 0.45);
+      const baseFreq = 36 + rpmNorm * 72 + throttle * 14;
+      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
+      this.engineOsc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.06);
+      this.engineFilter.frequency.setTargetAtTime(inCabin ? 140 + rpmNorm * 210 : 200 + rpmNorm * 380, now, 0.06);
+      const engVol = isPlaying ? (0.085 + throttle * 0.095 + rpmNorm * 0.065) : 0.035;
+      this.engineGain.gain.setTargetAtTime(engVol, now, 0.10);
 
       // Rain muffled inside cabin, crisper in chase/low view
       this.rainFilter.frequency.setTargetAtTime(inCabin ? 680 : 1850, now, 0.15);
@@ -209,8 +247,103 @@
       osc.stop(now + 0.22);
     }
 
+    playWhoosh() {
+      if (!this.unlocked || !this.ctx || !this.enabled || !this.noiseBuf) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(980, now);
+      filt.frequency.exponentialRampToValueAtTime(220, now + 0.34);
+      filt.Q.value = 1.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.24, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(this.master);
+      src.start(now, Math.random() * 1.1, 0.4);
+    }
+
+    playThunder(intensity) {
+      if (!this.unlocked || !this.ctx || !this.enabled || !this.noiseBuf) return;
+      const now = this.ctx.currentTime;
+      const amp = Math.min(0.45, 0.2 + (intensity || 0.7) * 0.25);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.playbackRate.value = 0.45;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(165, now);
+      filt.frequency.exponentialRampToValueAtTime(48, now + 2.4);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(amp, now + 0.14);
+      g.gain.exponentialRampToValueAtTime(amp * 0.55, now + 0.75);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.6);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(this.master);
+      src.start(now, 0, 2.7);
+    }
+
+    playAirBrake() {
+      if (!this.unlocked || !this.ctx || !this.enabled || !this.noiseBuf) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 2400;
+      filt.Q.value = 1.8;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.18, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(this.master);
+      src.start(now, Math.random() * 0.9, 0.35);
+    }
+
+    playGearShift() {
+      if (!this.unlocked || !this.ctx || !this.enabled) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(115, now + 0.09);
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+
+    setRumble(active) {
+      if (!this.unlocked || !this.ctx || !this.rumbleGain) return;
+      const target = (active && this.enabled) ? 0.14 : 0.0001;
+      this.rumbleGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    }
+
+    setSkid(intensity, onRoad) {
+      if (!this.unlocked || !this.ctx || !this.skidGain || !this.skidFilter) return;
+      const now = this.ctx.currentTime;
+      const clamped = this.enabled ? Math.max(0, Math.min(1, intensity || 0)) : 0;
+      // High-Q screech on wet/dry tarmac; lower gritty gravel hiss off-road
+      this.skidFilter.frequency.setTargetAtTime(onRoad ? 1480 + clamped * 420 : 620 + clamped * 260, now, 0.05);
+      this.skidFilter.Q.setTargetAtTime(onRoad ? 3.8 : 0.9, now, 0.05);
+      this.skidGain.gain.setTargetAtTime(clamped > 0.04 ? (onRoad ? clamped * 0.18 : clamped * 0.22) : 0.0001, now, 0.05);
+    }
+
     pause() {
       this.setHorn(false);
+      this.setRumble(false);
+      this.setSkid(0, true);
       if (this.ctx && this.ctx.state === 'running') {
         this.ctx.suspend().catch(() => {});
       }

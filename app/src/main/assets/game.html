@@ -49,8 +49,39 @@
       border-bottom: 1px solid rgba(255,168,66,0.18);
     }
     .cab-dash {
-      position: absolute; bottom: 0; left: 0; right: 0; height: 10vh;
-      background: linear-gradient(0deg, rgba(8,10,15,0.96), rgba(18,22,30,0.85) 65%, rgba(18,22,30,0));
+      position: absolute; bottom: 0; left: 0; right: 0; height: 11vh;
+      background: linear-gradient(0deg, rgba(6,8,13,0.98), rgba(16,20,28,0.88) 65%, rgba(16,20,28,0));
+      border-top: 1px solid rgba(255,168,66,0.14);
+    }
+    #cabDashGlow {
+      position: absolute; bottom: 2vh; left: 50%; transform: translateX(-50%);
+      width: 24vh; height: 7vh; border-radius: 50% 50% 0 0;
+      background: radial-gradient(ellipse at 50% 100%, rgba(255,166,64,0.34), rgba(255,120,28,0.08) 58%, rgba(0,0,0,0) 75%);
+      border-top: 1.5px solid rgba(255,190,98,0.42);
+    }
+    #cabWheel {
+      position: absolute; bottom: -10vh; left: 26%;
+      width: 30vh; height: 30vh; margin-left: -15vh;
+      transform-origin: 50% 50%;
+      filter: drop-shadow(0 6px 14px rgba(0,0,0,0.82));
+      will-change: transform;
+    }
+    #cabDrops {
+      position: absolute; inset: 0; opacity: 0;
+      transition: opacity 0.35s ease;
+      background-image:
+        radial-gradient(2px 7px at 14% 22%, rgba(205,230,255,0.45) 0%, transparent 100%),
+        radial-gradient(1.5px 9px at 29% 64%, rgba(190,222,255,0.38) 0%, transparent 100%),
+        radial-gradient(2px 6px at 44% 18%, rgba(210,235,255,0.42) 0%, transparent 100%),
+        radial-gradient(1.5px 8px at 63% 48%, rgba(195,225,255,0.40) 0%, transparent 100%),
+        radial-gradient(2px 10px at 78% 28%, rgba(205,230,255,0.38) 0%, transparent 100%),
+        radial-gradient(1.5px 7px at 88% 72%, rgba(190,220,255,0.34) 0%, transparent 100%);
+      background-size: 240px 220px;
+      animation: cabRainSlide 1.35s linear infinite;
+    }
+    @keyframes cabRainSlide {
+      0% { background-position: 0px 0px; }
+      100% { background-position: -18px 220px; }
     }
     /* Subtle screen hit flash on damage or warm amber flash on dhaba visit */
     #flash {
@@ -76,12 +107,22 @@
   <canvas id="glCanvas"></canvas>
   <div id="vignette"></div>
   <div id="cabinOverlay">
+    <div id="cabDrops"></div>
     <div class="cab-visor"></div>
     <div class="cab-pillar-l"></div>
     <div class="cab-pillar-r"></div>
     <div id="wiperL" class="wiper"></div>
     <div id="wiperR" class="wiper"></div>
-    <div class="cab-dash"></div>
+    <div class="cab-dash">
+      <div id="cabDashGlow"></div>
+    </div>
+    <svg id="cabWheel" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="100" cy="100" r="82" stroke="#181f29" stroke-width="18"/>
+      <circle cx="100" cy="100" r="82" stroke="#2f3b4d" stroke-width="3"/>
+      <path d="M24 114 L82 104 M176 114 L118 104 M100 116 L100 176" stroke="#1b2330" stroke-width="16" stroke-linecap="round"/>
+      <circle cx="100" cy="100" r="24" fill="#141a24" stroke="#ffa233" stroke-width="3"/>
+      <circle cx="100" cy="100" r="8" fill="#ffa233"/>
+    </svg>
   </div>
   <div id="flash"></div>
   <div id="fallbackMsg">

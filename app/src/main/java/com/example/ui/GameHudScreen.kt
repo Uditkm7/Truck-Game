@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalGasStation
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,10 +75,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BeamTint
+import com.example.EngineTune
 import com.example.GameMode
 import com.example.GameUiState
 import com.example.GraphicsQuality
 import com.example.R
+import com.example.SteerMode
+import com.example.TruckPaint
 import com.example.WeatherMood
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DhabaAmber
@@ -104,8 +111,14 @@ fun GameHudScreen(
     onSelectWeather: (WeatherMood) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
-    onToggleTilt: (Boolean) -> Unit,
-    onToggleAutoDrs: (Boolean) -> Unit
+    onSelectSteerMode: (SteerMode) -> Unit,
+    onSteerWheelValue: (Float) -> Unit,
+    onToggleAutoDrs: (Boolean) -> Unit,
+    onOpenGarage: () -> Unit,
+    onCloseGarage: () -> Unit,
+    onSelectPaint: (TruckPaint) -> Unit,
+    onSelectBeam: (BeamTint) -> Unit,
+    onSelectEngine: (EngineTune) -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -125,26 +138,32 @@ fun GameHudScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             )
 
-            // Compact PUBG-style live FPS & dynamic resolution pill
-            Box(
+            // Compact PUBG-style live FPS & dynamic resolution pill + Open-World Radar Minimap
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(start = 16.dp, top = 66.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(GlassSurface.copy(alpha = 0.72f))
-                    .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                val fpsColor = when {
-                    state.fps >= 50 -> DhabaEmerald
-                    state.fps >= 30 -> DhabaAmber
-                    else -> DangerRed
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(GlassSurface.copy(alpha = 0.72f))
+                        .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    val fpsColor = when {
+                        state.fps >= 50 -> DhabaEmerald
+                        state.fps >= 30 -> DhabaAmber
+                        else -> DangerRed
+                    }
+                    Text(
+                        text = "${state.fps} FPS • ${state.drsPct}% RES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        color = fpsColor
+                    )
                 }
-                Text(
-                    text = "${state.fps} FPS • ${state.drsPct}% RES",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = fpsColor
-                )
+                OpenWorldMinimap(state = state)
             }
 
             // Crisp floating event toast banner (never blocks road sightline)
@@ -171,47 +190,92 @@ fun GameHudScreen(
                 }
             }
 
-            // Bottom-Left: Steering controls (hidden cleanly if tilt steering is enabled)
-            if (!state.tiltSteering) {
+            // Upcoming curve / pothole / barricade / Dhaba alert pill
+            AnimatedVisibility(
+                visible = state.hazard.isNotEmpty() && state.banner.isEmpty(),
+                enter = fadeIn() + scaleIn(initialScale = 0.92f),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 68.dp)
+            ) {
+                val isDhaba = state.hazard.startsWith("DHABA")
+                val accent = if (isDhaba) DhabaEmerald else DhabaAmber
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 18.dp, bottom = 16.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(GlassSurfaceStrong)
+                        .border(1.2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    MultiTouchHoldButton(
-                        testTag = "steer_left_button",
-                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.steer_left),
-                        sizeDp = 76,
-                        accent = DhabaAmber,
-                        onPressChanged = { onInput("left", it) }
+                    Icon(
+                        imageVector = if (isDhaba) Icons.Default.Restaurant else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
                     )
-                    MultiTouchHoldButton(
-                        testTag = "steer_right_button",
-                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.steer_right),
-                        sizeDp = 76,
-                        accent = DhabaAmber,
-                        onPressChanged = { onInput("right", it) }
+                    Text(
+                        text = state.hazard,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent
                     )
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, bottom = 24.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(GlassSurface)
-                        .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "TILT STEER ACTIVE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RainCyan
+            }
+
+            // Bottom-Left: Steering controls (Buttons / Interactive Wheel / Tilt)
+            when (state.steerMode) {
+                SteerMode.BUTTONS -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 18.dp, bottom = 16.dp)
+                    ) {
+                        MultiTouchHoldButton(
+                            testTag = "steer_left_button",
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.steer_left),
+                            sizeDp = 76,
+                            accent = DhabaAmber,
+                            onPressChanged = { onInput("left", it) }
+                        )
+                        MultiTouchHoldButton(
+                            testTag = "steer_right_button",
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.steer_right),
+                            sizeDp = 76,
+                            accent = DhabaAmber,
+                            onPressChanged = { onInput("right", it) }
+                        )
+                    }
+                }
+                SteerMode.WHEEL -> {
+                    VirtualSteeringWheel(
+                        onSteerValue = onSteerWheelValue,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 18.dp, bottom = 12.dp)
                     )
+                }
+                SteerMode.TILT -> {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 20.dp, bottom = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(GlassSurface)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "TILT STEER ACTIVE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RainCyan
+                        )
+                    }
                 }
             }
 
@@ -254,7 +318,7 @@ fun GameHudScreen(
 
         // Live-animated Start Menu Overlay
         AnimatedVisibility(
-            visible = state.mode == GameMode.MENU,
+            visible = state.mode == GameMode.MENU && !state.garageOpen,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -262,6 +326,7 @@ fun GameHudScreen(
             StartMenuOverlay(
                 state = state,
                 onStart = onStart,
+                onOpenGarage = onOpenGarage,
                 onSelectWeather = onSelectWeather,
                 onSelectQuality = onSelectQuality
             )
@@ -269,7 +334,7 @@ fun GameHudScreen(
 
         // Pause & Settings Glass Overlay
         AnimatedVisibility(
-            visible = state.mode == GameMode.PAUSED,
+            visible = state.mode == GameMode.PAUSED && !state.garageOpen,
             enter = fadeIn() + scaleIn(initialScale = 0.96f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -278,12 +343,29 @@ fun GameHudScreen(
                 state = state,
                 onResume = onResume,
                 onRestart = onRestart,
+                onOpenGarage = onOpenGarage,
                 onSelectQuality = onSelectQuality,
                 onSelectWeather = onSelectWeather,
                 onToggleSound = onToggleSound,
                 onToggleHaptics = onToggleHaptics,
-                onToggleTilt = onToggleTilt,
+                onSelectSteerMode = onSelectSteerMode,
                 onToggleAutoDrs = onToggleAutoDrs
+            )
+        }
+
+        // Garage Customization Overlay
+        AnimatedVisibility(
+            visible = state.garageOpen,
+            enter = fadeIn() + scaleIn(initialScale = 0.95f),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            GarageOverlay(
+                state = state,
+                onSelectPaint = onSelectPaint,
+                onSelectBeam = onSelectBeam,
+                onSelectEngine = onSelectEngine,
+                onClose = onCloseGarage
             )
         }
 
@@ -325,35 +407,63 @@ private fun TopTelemetryBar(
                 .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "${state.speedKmh}",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = TextPrimary,
-                    fontSize = 32.sp,
-                    lineHeight = 32.sp
-                )
-                Text(
-                    text = "KM/H",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${state.speedKmh}",
+                            style = MaterialTheme.typography.displayMedium,
+                            color = TextPrimary,
+                            fontSize = 30.sp,
+                            lineHeight = 30.sp
+                        )
+                        Text(
+                            text = "KM/H",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                    }
 
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(DhabaAmber.copy(alpha = 0.2f))
-                    .border(1.dp, DhabaAmber.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = state.gear,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DhabaMarigold
-                )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DhabaAmber.copy(alpha = 0.2f))
+                            .border(1.dp, DhabaAmber.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = state.gear,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DhabaMarigold
+                        )
+                    }
+                }
+                // Live 6-speed Diesel RPM Strip
+                Box(
+                    modifier = Modifier
+                        .width(106.dp)
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.12f))
+                ) {
+                    val rpmColor = when {
+                        state.rpm >= 0.85f -> DangerRed
+                        state.rpm >= 0.65f -> DhabaAmber
+                        else -> DhabaEmerald
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(state.rpm.coerceIn(0.05f, 1f))
+                            .clip(RoundedCornerShape(50))
+                            .background(rpmColor)
+                    )
+                }
             }
 
             // Divider
@@ -640,6 +750,7 @@ private fun PedalHoldButton(
 private fun StartMenuOverlay(
     state: GameUiState,
     onStart: () -> Unit,
+    onOpenGarage: () -> Unit,
     onSelectWeather: (WeatherMood) -> Unit,
     onSelectQuality: (GraphicsQuality) -> Unit
 ) {
@@ -705,36 +816,71 @@ private fun StartMenuOverlay(
                 Spacer(Modifier.height(14.dp))
             } else {
                 Text(
-                    text = "Rain-soaked mountain pass. Reach glowing Dhabas.",
+                    text = "Open-world plains & highways. Drive anywhere, turn back anytime.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(14.dp))
             }
 
-            Button(
-                onClick = onStart,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DhabaAmber,
-                    contentColor = NightVoid
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .testTag("play_button")
-                    .height(54.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.play_button),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                )
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DhabaAmber,
+                        contentColor = NightVoid
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .testTag("play_button")
+                        .height(54.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.play_button),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                Button(
+                    onClick = onOpenGarage,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GlassSurfaceStrong,
+                        contentColor = DhabaMarigold
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .testTag("menu_garage_button")
+                        .height(54.dp)
+                        .border(1.dp, GlassAmberBorder, RoundedCornerShape(14.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Build,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "GARAGE",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    )
+                }
             }
         }
+
+        // Top-right Coins badge on Menu
+        CoinsBadge(
+            coins = state.coins,
+            modifier = Modifier.align(Alignment.TopEnd)
+        )
 
         // Right-bottom quick mood & quality selector
         Column(
@@ -771,11 +917,12 @@ private fun PauseOverlay(
     state: GameUiState,
     onResume: () -> Unit,
     onRestart: () -> Unit,
+    onOpenGarage: () -> Unit,
     onSelectQuality: (GraphicsQuality) -> Unit,
     onSelectWeather: (WeatherMood) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
-    onToggleTilt: (Boolean) -> Unit,
+    onSelectSteerMode: (SteerMode) -> Unit,
     onToggleAutoDrs: (Boolean) -> Unit
 ) {
     Box(
@@ -825,13 +972,17 @@ private fun PauseOverlay(
                         SelectableChip(w.label, state.weather == w, RainCyan) { onSelectWeather(w) }
                     }
                 }
+                SettingRow(label = "STEER") {
+                    SteerMode.entries.forEach { sm ->
+                        SelectableChip(
+                            label = sm.label,
+                            selected = state.steerMode == sm,
+                            accent = RainCyan,
+                            onClick = { onSelectSteerMode(sm) }
+                        )
+                    }
+                }
                 SettingRow(label = "OPTIONS") {
-                    SelectableChip(
-                        label = if (state.tiltSteering) "Tilt" else "Touch",
-                        selected = state.tiltSteering,
-                        accent = RainCyan,
-                        onClick = { onToggleTilt(!state.tiltSteering) }
-                    )
                     SelectableChip(
                         label = if (state.soundOn) "Audio" else "Muted",
                         selected = state.soundOn,
@@ -856,8 +1007,25 @@ private fun PauseOverlay(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Button(
+                        onClick = onOpenGarage,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White.copy(alpha = 0.10f),
+                            contentColor = DhabaMarigold
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .testTag("pause_garage_button")
+                            .height(48.dp)
+                            .border(1.dp, GlassAmberBorder, RoundedCornerShape(12.dp))
+                    ) {
+                        Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("GARAGE", style = MaterialTheme.typography.labelLarge)
+                    }
                     Button(
                         onClick = onRestart,
                         colors = ButtonDefaults.buttonColors(
@@ -987,7 +1155,7 @@ private fun GameOverOverlay(state: GameUiState, onRestart: () -> Unit) {
                 ) {
                     StatColumn("DISTANCE", "${"%.2f".format(state.distKm)} KM", TextPrimary)
                     StatColumn("DHABAS", "${state.dhabasVisited}", DhabaAmber)
-                    StatColumn("SCORE", "${state.score}", DhabaMarigold)
+                    StatColumn("COINS", "${state.coins}", DhabaMarigold)
                     StatColumn("BEST", "${"%.2f".format(state.bestDistKm)} KM", DhabaEmerald)
                 }
 

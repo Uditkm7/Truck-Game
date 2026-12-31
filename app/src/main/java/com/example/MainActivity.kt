@@ -61,18 +61,41 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val savedWeather = prefs.getString(KEY_WEATHER, WeatherMood.NIGHT_RAIN.key) ?: WeatherMood.NIGHT_RAIN.key
         val savedSound = prefs.getBoolean(KEY_SOUND, true)
         val savedHaptics = prefs.getBoolean(KEY_HAPTICS, true)
-        val savedTilt = prefs.getBoolean(KEY_TILT, false)
+        val legacyTilt = prefs.getBoolean(KEY_TILT, false)
+        val savedSteerMode = prefs.getString(
+            KEY_STEER_MODE,
+            if (legacyTilt) SteerMode.TILT.key else SteerMode.BUTTONS.key
+        ) ?: SteerMode.BUTTONS.key
+        val savedCoins = prefs.getInt(KEY_COINS, 0)
+        val savedPaint = prefs.getString(KEY_PAINT, TruckPaint.CRIMSON.key) ?: TruckPaint.CRIMSON.key
+        val savedBeam = prefs.getString(KEY_BEAM, BeamTint.HALOGEN.key) ?: BeamTint.HALOGEN.key
+        val savedEngine = prefs.getString(KEY_ENGINE, EngineTune.STOCK.key) ?: EngineTune.STOCK.key
+        val savedUnlocked = prefs.getStringSet(KEY_UNLOCKED, emptySet())?.toSet() ?: emptySet()
 
-        viewModel.setInitialPreferences(savedBest, savedQuality, savedWeather, savedSound, savedHaptics, savedTilt)
+        viewModel.setInitialPreferences(
+            bestKm = savedBest,
+            qualityKey = savedQuality,
+            weatherKey = savedWeather,
+            soundOn = savedSound,
+            hapticsOn = savedHaptics,
+            steerModeKey = savedSteerMode,
+            coins = savedCoins,
+            paintKey = savedPaint,
+            beamKey = savedBeam,
+            engineKey = savedEngine,
+            unlockedIds = savedUnlocked
+        )
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                when (viewModel.uiState.value.mode) {
-                    GameMode.PLAYING -> callJs("window.HighwayGame && window.HighwayGame.pause();")
-                    GameMode.PAUSED -> callJs("window.HighwayGame && window.HighwayGame.resume();")
+                val s = viewModel.uiState.value
+                when {
+                    s.garageOpen -> viewModel.setGarageOpen(false)
+                    s.mode == GameMode.PLAYING -> callJs("window.HighwayGame && window.HighwayGame.pause();")
+                    s.mode == GameMode.PAUSED -> callJs("window.HighwayGame && window.HighwayGame.resume();")
                     else -> {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -129,20 +152,56 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             prefs.edit().putBoolean(KEY_HAPTICS, on).apply()
                             callJs("window.HighwayGame && window.HighwayGame.setHaptics($on);")
                         },
-                        onToggleTilt = { on ->
-                            prefs.edit().putBoolean(KEY_TILT, on).apply()
-                            viewModel.setTiltSteering(on)
-                            callJs("window.HighwayGame && window.HighwayGame.setUseTilt($on);")
-                            updateTiltRegistration(on)
+                        onSelectSteerMode = { sm ->
+                            prefs.edit()
+                                .putString(KEY_STEER_MODE, sm.key)
+                                .putBoolean(KEY_TILT, sm == SteerMode.TILT)
+                                .apply()
+                            viewModel.setSteerMode(sm)
+                            val useTilt = sm == SteerMode.TILT
+                            val useWheel = sm == SteerMode.WHEEL
+                            callJs("window.HighwayGame && (window.HighwayGame.setUseTilt($useTilt), window.HighwayGame.setUseWheel($useWheel));")
+                            updateTiltRegistration(useTilt)
+                        },
+                        onSteerWheelValue = { v ->
+                            callJs("window.HighwayGame && window.HighwayGame.setWheelSteer(${"%.3f".format(v)});")
                         },
                         onToggleAutoDrs = { on ->
                             prefs.edit().putBoolean(KEY_AUTO_DRS, on).apply()
                             callJs("window.HighwayGame && window.HighwayGame.setAutoDrs($on);")
+                        },
+                        onOpenGarage = { viewModel.setGarageOpen(true) },
+                        onCloseGarage = { viewModel.setGarageOpen(false) },
+                        onSelectPaint = { paint ->
+                            if (viewModel.selectOrBuyPaint(paint)) persistAndSyncGarage()
+                        },
+                        onSelectBeam = { beam ->
+                            if (viewModel.selectOrBuyBeam(beam)) persistAndSyncGarage()
+                        },
+                        onSelectEngine = { tune ->
+                            if (viewModel.selectOrBuyEngine(tune)) persistAndSyncGarage()
                         }
                     )
                 }
             }
         }
+    }
+
+    private fun persistAndSyncGarage() {
+        val s = viewModel.uiState.value
+        prefs.edit()
+            .putInt(KEY_COINS, s.coins)
+            .putString(KEY_PAINT, s.paint.key)
+            .putString(KEY_BEAM, s.beamTint.key)
+            .putString(KEY_ENGINE, s.engine.key)
+            .putStringSet(KEY_UNLOCKED, s.unlockedIds)
+            .apply()
+        callJs(
+            "window.HighwayGame && (" +
+                "window.HighwayGame.setCoins(${s.coins})," +
+                "window.HighwayGame.setGarage('${s.paint.key}','${s.beamTint.key}','${s.engine.key}')" +
+            ");"
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -157,6 +216,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (bestKm > cur) {
                     prefs.edit().putFloat(KEY_BEST_KM, bestKm).apply()
                 }
+            },
+            onSaveCoins = { coins ->
+                prefs.edit().putInt(KEY_COINS, coins).apply()
             },
             isHapticsEnabled = { viewModel.uiState.value.hapticsOn }
         )
@@ -207,14 +269,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     } else {
                         "window.HighwayGame.setQuality(window.HighwayGame.getRecommendedQuality())"
                     }
+                    val useTilt = s.steerMode == SteerMode.TILT
+                    val useWheel = s.steerMode == SteerMode.WHEEL
                     callJs(
                         "window.HighwayGame && (" +
                             "window.HighwayGame.initBest(${s.bestDistKm})," +
+                            "window.HighwayGame.initProgress(${s.coins},'${s.paint.key}','${s.beamTint.key}','${s.engine.key}')," +
                             "$initQualityScript," +
                             "window.HighwayGame.setWeather('${s.weather.key}')," +
                             "window.HighwayGame.setSound(${s.soundOn})," +
                             "window.HighwayGame.setHaptics(${s.hapticsOn})," +
-                            "window.HighwayGame.setUseTilt(${s.tiltSteering})," +
+                            "window.HighwayGame.setUseTilt($useTilt)," +
+                            "window.HighwayGame.setUseWheel($useWheel)," +
                             "window.HighwayGame.setAutoDrs($savedAutoDrs)" +
                         ");"
                     )
@@ -260,7 +326,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
-        if (!viewModel.uiState.value.tiltSteering || viewModel.uiState.value.mode != GameMode.PLAYING) return
+        if (viewModel.uiState.value.steerMode != SteerMode.TILT || viewModel.uiState.value.mode != GameMode.PLAYING) return
 
         val displayManager = getSystemService(DisplayManager::class.java)
         val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
@@ -289,7 +355,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         hideSystemBars()
         webView?.onResume()
         callJs("window.HighwayGame && window.HighwayGame.onAppResume && window.HighwayGame.onAppResume();")
-        if (viewModel.uiState.value.tiltSteering) {
+        if (viewModel.uiState.value.steerMode == SteerMode.TILT) {
             updateTiltRegistration(true)
         }
     }
@@ -322,6 +388,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         private const val KEY_SOUND = "sound_enabled"
         private const val KEY_HAPTICS = "haptics_enabled"
         private const val KEY_TILT = "tilt_steering"
+        private const val KEY_STEER_MODE = "steer_mode"
         private const val KEY_AUTO_DRS = "auto_drs_enabled"
+        private const val KEY_COINS = "coins_balance"
+        private const val KEY_PAINT = "garage_paint"
+        private const val KEY_BEAM = "garage_beam"
+        private const val KEY_ENGINE = "garage_engine"
+        private const val KEY_UNLOCKED = "garage_unlocked"
     }
 }

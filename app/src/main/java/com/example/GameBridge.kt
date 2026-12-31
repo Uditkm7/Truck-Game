@@ -11,6 +11,7 @@ class GameBridge(
     private val context: Context,
     private val onTelemetryReceived: (String) -> Unit,
     private val onSaveBestDistance: (Float) -> Unit,
+    private val onSaveCoins: (Int) -> Unit,
     private val isHapticsEnabled: () -> Boolean
 ) {
     private val vibrator: Vibrator? by lazy {
@@ -36,6 +37,12 @@ class GameBridge(
     fun saveBestDistance(bestKmStr: String) {
         val parsed = bestKmStr.toFloatOrNull() ?: return
         onSaveBestDistance(parsed)
+    }
+
+    @JavascriptInterface
+    fun saveCoins(coinsStr: String) {
+        val parsed = coinsStr.toIntOrNull() ?: return
+        if (parsed >= 0) onSaveCoins(parsed)
     }
 
     @JavascriptInterface

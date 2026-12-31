@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -8,6 +9,12 @@ import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
 enum class GameMode { MENU, PLAYING, PAUSED, GAMEOVER }
+
+enum class SteerMode(val key: String, val label: String) {
+    BUTTONS("BUTTONS", "Buttons"),
+    WHEEL("WHEEL", "Wheel"),
+    TILT("TILT", "Tilt")
+}
 
 enum class GraphicsQuality(val key: String, val label: String) {
     LOW("LOW", "Low"),
@@ -21,6 +28,47 @@ enum class WeatherMood(val key: String, val label: String) {
     CLEAR_NIGHT("CLEAR_NIGHT", "Clear Night")
 }
 
+enum class TruckPaint(
+    val key: String,
+    val label: String,
+    val price: Int,
+    val swatch: Color
+) {
+    CRIMSON("crimson", "Crimson NH-44", 0, Color(0xFFAE1A17)),
+    INDIGO("indigo", "Royal Indigo", 250, Color(0xFF1A3DAE)),
+    EMERALD("emerald", "Emerald Pine", 400, Color(0xFF147547)),
+    SAFFRON("saffron", "Saffron Gold", 550, Color(0xFFDB7514)),
+    STEALTH("stealth", "Midnight Matte", 800, Color(0xFF283242))
+}
+
+enum class BeamTint(
+    val key: String,
+    val label: String,
+    val price: Int,
+    val swatch: Color
+) {
+    HALOGEN("halogen", "Warm Halogen", 0, Color(0xFFFFEBAD)),
+    CRYSTAL("crystal", "Crystal White", 300, Color(0xFFEBF5FF)),
+    AMBER("amber", "Fog Amber", 450, Color(0xFFFFB542))
+}
+
+enum class EngineTune(
+    val key: String,
+    val label: String,
+    val badge: String,
+    val price: Int
+) {
+    STOCK("stock", "Stock", "115 km/h", 0),
+    TURBO("turbo", "Turbo", "+12% Spd", 500),
+    EXPRESS("express", "Express", "+22% Spd", 950)
+}
+
+data class RadarBlip(
+    val dx: Float,
+    val dz: Float,
+    val kind: String // "d" = Dhaba, "p" = Petrol Pump, "T" = Truck/Bus, "c" = Car/Auto
+)
+
 data class GameUiState(
     val mode: GameMode = GameMode.MENU,
     val gameOverReason: String = "",
@@ -28,10 +76,11 @@ data class GameUiState(
     val gear: String = "N",
     val rpm: Float = 0.1f,
     val distKm: Float = 0f,
-    val nextDhabaM: Int = 448,
+    val nextDhabaM: Int = 74,
     val fuel: Int = 100,
     val health: Int = 100,
     val score: Int = 0,
+    val coins: Int = 0,
     val combo: Int = 1,
     val dhabasVisited: Int = 0,
     val bestDistKm: Float = 0f,
@@ -39,13 +88,29 @@ data class GameUiState(
     val cameraMode: Int = 0,
     val weather: WeatherMood = WeatherMood.NIGHT_RAIN,
     val quality: GraphicsQuality = GraphicsQuality.BALANCED,
+    val steerMode: SteerMode = SteerMode.BUTTONS,
+    val paint: TruckPaint = TruckPaint.CRIMSON,
+    val beamTint: BeamTint = BeamTint.HALOGEN,
+    val engine: EngineTune = EngineTune.STOCK,
+    val unlockedIds: Set<String> = DEFAULT_UNLOCKED,
+    val garageOpen: Boolean = false,
     val soundOn: Boolean = true,
     val hapticsOn: Boolean = true,
-    val tiltSteering: Boolean = false,
     val banner: String = "",
+    val hazard: String = "",
     val fps: Int = 60,
     val drsPct: Int = 100,
-    val autoDrs: Boolean = true
+    val autoDrs: Boolean = true,
+    val px: Float = 0f,
+    val pz: Float = 0f,
+    val headingDeg: Int = 0,
+    val compass: String = "N",
+    val onRoad: Boolean = true,
+    val surface: String = "WET",
+    val slip: Float = 0f,
+    val gridStep: Float = 260f,
+    val pois: List<RadarBlip> = emptyList(),
+    val vehs: List<RadarBlip> = emptyList()
 ) {
     val cameraLabel: String
         get() = when (cameraMode) {
@@ -53,11 +118,16 @@ data class GameUiState(
             2 -> "CAB"
             else -> "CHASE"
         }
+
+    companion object {
+        val DEFAULT_UNLOCKED = setOf("paint:crimson", "beam:halogen", "engine:stock")
+    }
 }
 
 class GameViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
+    private var lastLocalGarageSyncMs = 0L
 
     fun setInitialPreferences(
         bestKm: Float,
@@ -65,7 +135,12 @@ class GameViewModel : ViewModel() {
         weatherKey: String,
         soundOn: Boolean,
         hapticsOn: Boolean,
-        tiltOn: Boolean
+        steerModeKey: String,
+        coins: Int,
+        paintKey: String,
+        beamKey: String,
+        engineKey: String,
+        unlockedIds: Set<String>
     ) {
         _uiState.update { cur ->
             cur.copy(
@@ -74,7 +149,12 @@ class GameViewModel : ViewModel() {
                 weather = WeatherMood.entries.find { it.key == weatherKey } ?: WeatherMood.NIGHT_RAIN,
                 soundOn = soundOn,
                 hapticsOn = hapticsOn,
-                tiltSteering = tiltOn
+                steerMode = SteerMode.entries.find { it.key == steerModeKey } ?: SteerMode.BUTTONS,
+                coins = coins.coerceAtLeast(0),
+                paint = TruckPaint.entries.find { it.key == paintKey } ?: TruckPaint.CRIMSON,
+                beamTint = BeamTint.entries.find { it.key == beamKey } ?: BeamTint.HALOGEN,
+                engine = EngineTune.entries.find { it.key == engineKey } ?: EngineTune.STOCK,
+                unlockedIds = unlockedIds + GameUiState.DEFAULT_UNLOCKED
             )
         }
     }
@@ -91,8 +171,12 @@ class GameViewModel : ViewModel() {
             }
             val weatherKey = o.optString("weather", "NIGHT_RAIN")
             val qualityKey = o.optString("quality", "BALANCED")
+            val allowGarageSync = System.currentTimeMillis() - lastLocalGarageSyncMs > 500L
+            val parsedPois = parseBlips(o.optJSONArray("pois"))
+            val parsedVehs = parseBlips(o.optJSONArray("vehs"))
 
             _uiState.update { cur ->
+                val incomingCoins = o.optInt("coins", cur.coins).coerceAtLeast(0)
                 cur.copy(
                     mode = parsedMode,
                     gameOverReason = o.optString("reason", cur.gameOverReason),
@@ -104,6 +188,7 @@ class GameViewModel : ViewModel() {
                     fuel = o.optInt("fuel", cur.fuel).coerceIn(0, 100),
                     health = o.optInt("health", cur.health).coerceIn(0, 100),
                     score = o.optInt("score", cur.score),
+                    coins = if (allowGarageSync && !cur.garageOpen) incomingCoins else cur.coins,
                     combo = o.optInt("combo", cur.combo).coerceAtLeast(1),
                     dhabasVisited = o.optInt("dhabas", cur.dhabasVisited),
                     bestDistKm = maxOf(cur.bestDistKm, o.optDouble("bestKm", 0.0).toFloat()),
@@ -114,9 +199,20 @@ class GameViewModel : ViewModel() {
                     soundOn = o.optBoolean("soundOn", cur.soundOn),
                     hapticsOn = o.optBoolean("hapticsOn", cur.hapticsOn),
                     banner = o.optString("banner", ""),
+                    hazard = o.optString("hazard", ""),
                     fps = o.optInt("fps", cur.fps).coerceIn(1, 240),
                     drsPct = o.optInt("drsPct", cur.drsPct).coerceIn(40, 100),
-                    autoDrs = o.optBoolean("autoDrs", cur.autoDrs)
+                    autoDrs = o.optBoolean("autoDrs", cur.autoDrs),
+                    px = o.optDouble("px", cur.px.toDouble()).toFloat(),
+                    pz = o.optDouble("pz", cur.pz.toDouble()).toFloat(),
+                    headingDeg = o.optInt("headingDeg", cur.headingDeg),
+                    compass = o.optString("compass", cur.compass),
+                    onRoad = o.optBoolean("onRoad", cur.onRoad),
+                    surface = o.optString("surface", cur.surface),
+                    slip = o.optDouble("slip", cur.slip.toDouble()).toFloat().coerceIn(0f, 1f),
+                    gridStep = o.optDouble("gridStep", cur.gridStep.toDouble()).toFloat().coerceAtLeast(50f),
+                    pois = parsedPois ?: cur.pois,
+                    vehs = parsedVehs ?: cur.vehs
                 )
             }
         } catch (_: Exception) {
@@ -124,7 +220,103 @@ class GameViewModel : ViewModel() {
         }
     }
 
-    fun setTiltSteering(enabled: Boolean) {
-        _uiState.update { it.copy(tiltSteering = enabled) }
+    private fun parseBlips(arr: org.json.JSONArray?): List<RadarBlip>? {
+        if (arr == null) return null
+        val out = ArrayList<RadarBlip>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONArray(i) ?: continue
+            if (item.length() < 3) continue
+            out.add(
+                RadarBlip(
+                    dx = item.optDouble(0, 0.0).toFloat(),
+                    dz = item.optDouble(1, 0.0).toFloat(),
+                    kind = item.optString(2, "d")
+                )
+            )
+        }
+        return out
+    }
+
+    fun setSteerMode(mode: SteerMode) {
+        _uiState.update { it.copy(steerMode = mode) }
+    }
+
+    fun setGarageOpen(open: Boolean) {
+        _uiState.update { it.copy(garageOpen = open) }
+    }
+
+    fun selectOrBuyPaint(item: TruckPaint): Boolean {
+        val id = "paint:${item.key}"
+        var changed = false
+        _uiState.update { cur ->
+            when {
+                cur.unlockedIds.contains(id) -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(paint = item)
+                }
+                cur.coins >= item.price -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(
+                        coins = cur.coins - item.price,
+                        paint = item,
+                        unlockedIds = cur.unlockedIds + id
+                    )
+                }
+                else -> cur
+            }
+        }
+        return changed
+    }
+
+    fun selectOrBuyBeam(item: BeamTint): Boolean {
+        val id = "beam:${item.key}"
+        var changed = false
+        _uiState.update { cur ->
+            when {
+                cur.unlockedIds.contains(id) -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(beamTint = item)
+                }
+                cur.coins >= item.price -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(
+                        coins = cur.coins - item.price,
+                        beamTint = item,
+                        unlockedIds = cur.unlockedIds + id
+                    )
+                }
+                else -> cur
+            }
+        }
+        return changed
+    }
+
+    fun selectOrBuyEngine(item: EngineTune): Boolean {
+        val id = "engine:${item.key}"
+        var changed = false
+        _uiState.update { cur ->
+            when {
+                cur.unlockedIds.contains(id) -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(engine = item)
+                }
+                cur.coins >= item.price -> {
+                    changed = true
+                    lastLocalGarageSyncMs = System.currentTimeMillis()
+                    cur.copy(
+                        coins = cur.coins - item.price,
+                        engine = item,
+                        unlockedIds = cur.unlockedIds + id
+                    )
+                }
+                else -> cur
+            }
+        }
+        return changed
     }
 }
