@@ -1,16 +1,28 @@
-name: Build Highway Dhaba 3D Debug APK
+name: Fast APK Build + Direct Download
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+# Cancel any older running build for the same branch to save minutes & finish faster
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (fast shallow clone)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -18,17 +30,72 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle cache
+      - name: Setup Gradle cache (dependencies + build cache)
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
-      - name: Grant execute permission for gradlew
+      - name: Ensure debug keystore exists for CI signing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build Debug APK (fast cached parallel mode)
+        run: >
+          ./gradlew :app:assembleDebug
+          --build-cache
+          --parallel
+          --no-daemon
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC"
 
-      - name: Upload Debug APK artifact
+      - name: Rename APK for clean direct download
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          cp "$APK_PATH" dist/HighwayDhaba3D-debug.apk
+          ls -lh dist/HighwayDhaba3D-debug.apk
+
+      - name: Publish Direct Download Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Highway Dhaba 3D — Latest APK"
+          body: |
+            ## Direct APK Download
+            Tap the link below to install **Highway Dhaba 3D** directly on Android (no unzipping needed):
+
+            - **[Download HighwayDhaba3D-debug.apk](https://github.com/${{ github.repository }}/releases/latest/download/HighwayDhaba3D-debug.apk)**
+
+            Built automatically from commit `${{ github.sha }}`.
+          files: dist/HighwayDhaba3D-debug.apk
+          prerelease: false
+          make_latest: "true"
+
+      - name: Write Direct Download Link to Top of Summary
+        run: |
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/HighwayDhaba3D-debug.apk"
+          {
+            echo "# Highway Dhaba 3D — APK Ready"
+            echo ""
+            echo "### [DOWNLOAD APK DIRECTLY](${DIRECT_URL})"
+            echo ""
+            echo "Direct URL: \`${DIRECT_URL}\`"
+            echo ""
+            echo "_Built with Gradle cache + parallel mode. Tap the link above on your Android phone to download & install directly (no zip)._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK Artifact (backup, zero-recompression)
         uses: actions/upload-artifact@v4
         with:
-          name: highway-dhaba-3d-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: HighwayDhaba3D-debug-apk
+          path: dist/HighwayDhaba3D-debug.apk
+          compression-level: 0
+          retention-days: 14
