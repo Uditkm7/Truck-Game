@@ -1,0 +1,6 @@
+{
+  "name": "Highway Dhaba 3D",
+  "description": "Night-rain 3D Indian highway truck driving game with procedural WebGL PBR visuals, roadside dhabas, dynamic traffic, weather moods, and immersive landscape HUD controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

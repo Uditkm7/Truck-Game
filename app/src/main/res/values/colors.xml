@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night_bg">#FF07111C</color>
+    <color name="amber_glow">#FFFF9E2C</color>
+    <color name="dhaba_teal">#FF16C79A</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

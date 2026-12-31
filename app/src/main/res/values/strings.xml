@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Highway Dhaba 3D</string>
+    <string name="game_subtitle">NIGHT PASS</string>
+    <string name="play_button">DRIVE NOW</string>
+    <string name="resume_button">RESUME</string>
+    <string name="restart_button">RESTART</string>
+    <string name="drive_again_button">DRIVE AGAIN</string>
+    <string name="pause_title">PAUSED</string>
+    <string name="game_over_fuel">OUT OF FUEL</string>
+    <string name="game_over_damage">TRUCK DISABLED</string>
+    <string name="steer_left">Steer left</string>
+    <string name="steer_right">Steer right</string>
+    <string name="gas_pedal">Gas</string>
+    <string name="brake_pedal">Brake</string>
+    <string name="horn_button">Horn</string>
+    <string name="beam_toggle">Headlights</string>
+    <string name="camera_toggle">Camera view</string>
+    <string name="pause_button">Pause game</string>
+    <string name="label_graphics">GRAPHICS</string>
+    <string name="label_weather">WEATHER</string>
+    <string name="label_controls">STEERING</string>
+    <string name="label_sound">AUDIO</string>
+    <string name="label_haptics">HAPTICS</string>
+</resources>

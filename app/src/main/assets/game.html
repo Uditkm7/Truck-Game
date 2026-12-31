@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Highway Dhaba 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #060e18;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #glCanvas {
+      display: block; width: 100vw; height: 100vh;
+      touch-action: none;
+    }
+    /* Subtle cinematic vignette + rain lens edge polish (zero GPU post-pass cost) */
+    #vignette {
+      pointer-events: none; position: fixed; inset: 0;
+      background: radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 48%, rgba(3,8,16,0.46) 86%, rgba(2,6,12,0.78) 100%);
+      transition: opacity 0.25s ease;
+    }
+    /* Cabin hood subtle glass + sweeping wiper blades overlay (shown only in Cabin view) */
+    #cabinOverlay {
+      pointer-events: none; position: fixed; inset: 0;
+      opacity: 0; transition: opacity 0.28s ease;
+      overflow: hidden;
+    }
+    #cabinOverlay.active { opacity: 1; }
+    .wiper {
+      position: absolute; bottom: -18px; width: 42vh; height: 7px;
+      background: linear-gradient(90deg, #10161e, #2a3441 55%, #0c1118);
+      border-radius: 4px; transform-origin: 0% 50%;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.65);
+    }
+    #wiperL { left: 22%; }
+    #wiperR { left: 56%; }
+    .cab-pillar-l, .cab-pillar-r {
+      position: absolute; top: 0; bottom: 0; width: 4.5vw;
+      background: linear-gradient(90deg, rgba(10,14,20,0.92), rgba(22,28,38,0.65) 65%, rgba(10,14,20,0));
+    }
+    .cab-pillar-l { left: 0; }
+    .cab-pillar-r { right: 0; transform: scaleX(-1); }
+    .cab-visor {
+      position: absolute; top: 0; left: 0; right: 0; height: 11vh;
+      background: linear-gradient(180deg, rgba(9,13,20,0.95), rgba(32,20,10,0.65) 55%, rgba(0,0,0,0));
+      border-bottom: 1px solid rgba(255,168,66,0.18);
+    }
+    .cab-dash {
+      position: absolute; bottom: 0; left: 0; right: 0; height: 10vh;
+      background: linear-gradient(0deg, rgba(8,10,15,0.96), rgba(18,22,30,0.85) 65%, rgba(18,22,30,0));
+    }
+    /* Subtle screen hit flash on damage or warm amber flash on dhaba visit */
+    #flash {
+      pointer-events: none; position: fixed; inset: 0; opacity: 0;
+      transition: opacity 0.14s ease-out;
+    }
+    /* Loading safety fallback only shown if WebGL is unavailable */
+    #fallbackMsg {
+      display: none; position: fixed; inset: 0;
+      align-items: center; justify-content: center; flex-direction: column;
+      background: #07111c; color: #f6f8fa; text-align: center; padding: 24px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas"></canvas>
+  <div id="vignette"></div>
+  <div id="cabinOverlay">
+    <div class="cab-visor"></div>
+    <div class="cab-pillar-l"></div>
+    <div class="cab-pillar-r"></div>
+    <div id="wiperL" class="wiper"></div>
+    <div id="wiperR" class="wiper"></div>
+    <div class="cab-dash"></div>
+  </div>
+  <div id="flash"></div>
+  <div id="fallbackMsg">
+    <h2 style="color:#ffa233;margin-bottom:8px;">Highway Dhaba 3D</h2>
+    <p style="opacity:0.8;font-size:14px;">Hardware WebGL rendering is unavailable on this device.</p>
+  </div>
+
+  <!-- 100% offline local scripts: zero CDN links, zero external asset dependencies -->
+  <script src="shaders.js"></script>
+  <script src="textures.js"></script>
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
