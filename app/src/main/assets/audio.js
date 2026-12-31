@@ -26,6 +26,7 @@
       this.skidSource = null;
       this.skidFilter = null;
       this.skidGain = null;
+      this.vehicleType = 'bike';
       this.master = null;
     }
 
@@ -138,22 +139,36 @@
       }
     }
 
-    update(speedKmh, throttle, inCabin, rainLevel, isPlaying, rpmOverride) {
+    setVehicle(type) {
+      this.vehicleType = (type === 'truck') ? 'truck' : 'bike';
+    }
+
+    update(speedKmh, throttle, inCabin, rainLevel, isPlaying, rpmOverride, vehicleMode) {
       if (!this.unlocked || !this.ctx || !this.enabled) return;
+      if (vehicleMode === 'truck' || vehicleMode === 'bike') this.vehicleType = vehicleMode;
+      const isBike = this.vehicleType === 'bike';
       const now = this.ctx.currentTime;
       const rpmNorm = (typeof rpmOverride === 'number' && isFinite(rpmOverride))
         ? Math.max(0.05, Math.min(1.0, rpmOverride))
         : Math.min(1.0, (speedKmh % 26) / 26 * 0.55 + (speedKmh / 115) * 0.45);
-      const baseFreq = 36 + rpmNorm * 72 + throttle * 14;
-      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
-      this.engineOsc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.06);
-      this.engineFilter.frequency.setTargetAtTime(inCabin ? 140 + rpmNorm * 210 : 200 + rpmNorm * 380, now, 0.06);
-      const engVol = isPlaying ? (0.085 + throttle * 0.095 + rpmNorm * 0.065) : 0.035;
-      this.engineGain.gain.setTargetAtTime(engVol, now, 0.10);
+      const baseFreq = isBike
+        ? (64 + rpmNorm * 138 + throttle * 26)
+        : (36 + rpmNorm * 72 + throttle * 14);
+      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
+      this.engineOsc2.frequency.setTargetAtTime(isBike ? baseFreq * 1.5 : baseFreq * 0.5, now, 0.05);
+      const cut = isBike
+        ? (inCabin ? 420 + rpmNorm * 580 : 540 + rpmNorm * 820)
+        : (inCabin ? 140 + rpmNorm * 210 : 200 + rpmNorm * 380);
+      this.engineFilter.frequency.setTargetAtTime(cut, now, 0.06);
+      const engVol = isPlaying
+        ? (isBike ? (0.065 + throttle * 0.08 + rpmNorm * 0.055) : (0.085 + throttle * 0.095 + rpmNorm * 0.065))
+        : 0.03;
+      this.engineGain.gain.setTargetAtTime(engVol, now, 0.09);
 
-      // Rain muffled inside cabin, crisper in chase/low view
-      this.rainFilter.frequency.setTargetAtTime(inCabin ? 680 : 1850, now, 0.15);
-      this.rainGain.gain.setTargetAtTime(rainLevel * (inCabin ? 0.12 : 0.22), now, 0.18);
+      // Rain muffled inside cabin, crisper on open bike or chase view
+      const muffled = inCabin && !isBike;
+      this.rainFilter.frequency.setTargetAtTime(muffled ? 680 : 1850, now, 0.15);
+      this.rainGain.gain.setTargetAtTime(rainLevel * (muffled ? 0.12 : 0.22), now, 0.18);
     }
 
     setHorn(active) {
@@ -165,17 +180,18 @@
         this.hornGain.gain.setValueAtTime(0.001, now);
         this.hornGain.gain.exponentialRampToValueAtTime(0.24, now + 0.04);
 
+        const isBike = this.vehicleType === 'bike';
         const filt = this.ctx.createBiquadFilter();
         filt.type = 'lowpass';
-        filt.frequency.value = 1150;
+        filt.frequency.value = isBike ? 1750 : 1150;
 
-        // Dual-tone classic Indian pressure horn interval (F4 + A4 + C5 harmonic)
-        const freqs = [349.2, 440.0, 293.6];
+        // Crisp dual-tone bike horn vs classic deep Indian truck pressure horn
+        const freqs = isBike ? [415.3, 523.25] : [349.2, 440.0, 293.6];
         this.hornOscs = freqs.map((f) => {
           const osc = this.ctx.createOscillator();
           osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(f * 0.96, now);
-          osc.frequency.linearRampToValueAtTime(f, now + 0.06);
+          osc.frequency.setValueAtTime(f * 0.98, now);
+          osc.frequency.linearRampToValueAtTime(f, now + 0.04);
           osc.connect(filt);
           osc.start(now);
           return osc;

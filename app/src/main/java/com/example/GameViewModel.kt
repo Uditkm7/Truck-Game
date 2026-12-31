@@ -23,9 +23,9 @@ enum class GraphicsQuality(val key: String, val label: String) {
 }
 
 enum class WeatherMood(val key: String, val label: String) {
-    NIGHT_RAIN("NIGHT_RAIN", "Night Rain"),
-    FOGGY_DUSK("FOGGY_DUSK", "Foggy Dusk"),
-    CLEAR_NIGHT("CLEAR_NIGHT", "Clear Night")
+    SUNNY_DAY("SUNNY_DAY", "Sunny Day"),
+    GOLDEN_HOUR("GOLDEN_HOUR", "Golden Hour"),
+    DAY_RAIN("DAY_RAIN", "Day Rain")
 }
 
 enum class TruckPaint(
@@ -63,10 +63,23 @@ enum class EngineTune(
     EXPRESS("express", "Express", "+22% Spd", 950)
 }
 
+enum class VehicleType(val key: String, val label: String) {
+    BIKE("bike", "Bike + Rider"),
+    TRUCK("truck", "Highway Truck")
+}
+
 data class RadarBlip(
     val dx: Float,
     val dz: Float,
     val kind: String // "d" = Dhaba, "p" = Petrol Pump, "T" = Truck/Bus, "c" = Car/Auto
+)
+
+data class RadarRoadSegment(
+    val ax: Float,
+    val az: Float,
+    val bx: Float,
+    val bz: Float,
+    val tier: Int // 3 = highway, 2 = main, 1 = street/dirt
 )
 
 data class GameUiState(
@@ -84,14 +97,15 @@ data class GameUiState(
     val combo: Int = 1,
     val dhabasVisited: Int = 0,
     val bestDistKm: Float = 0f,
-    val highBeam: Boolean = true,
+    val highBeam: Boolean = false,
     val cameraMode: Int = 0,
-    val weather: WeatherMood = WeatherMood.NIGHT_RAIN,
+    val weather: WeatherMood = WeatherMood.SUNNY_DAY,
     val quality: GraphicsQuality = GraphicsQuality.BALANCED,
     val steerMode: SteerMode = SteerMode.BUTTONS,
     val paint: TruckPaint = TruckPaint.CRIMSON,
     val beamTint: BeamTint = BeamTint.HALOGEN,
     val engine: EngineTune = EngineTune.STOCK,
+    val vehicle: VehicleType = VehicleType.BIKE,
     val unlockedIds: Set<String> = DEFAULT_UNLOCKED,
     val garageOpen: Boolean = false,
     val soundOn: Boolean = true,
@@ -106,16 +120,26 @@ data class GameUiState(
     val headingDeg: Int = 0,
     val compass: String = "N",
     val onRoad: Boolean = true,
-    val surface: String = "WET",
+    val surface: String = "ROAD",
     val slip: Float = 0f,
     val gridStep: Float = 260f,
     val pois: List<RadarBlip> = emptyList(),
-    val vehs: List<RadarBlip> = emptyList()
+    val vehs: List<RadarBlip> = emptyList(),
+    val worldMode: String = "OPEN",
+    val mapName: String = "",
+    val mapBiome: String = "",
+    val mapModalOpen: Boolean = false,
+    val mapSearching: Boolean = false,
+    val mapLoading: Boolean = false,
+    val mapStatus: String = "",
+    val mapError: String = "",
+    val mapResults: List<PlaceSearchResult> = emptyList(),
+    val radarRoads: List<RadarRoadSegment> = emptyList()
 ) {
     val cameraLabel: String
         get() = when (cameraMode) {
             1 -> "LOW"
-            2 -> "CAB"
+            2 -> if (vehicle == VehicleType.BIKE) "RIDER" else "CAB"
             else -> "CHASE"
         }
 
@@ -140,13 +164,14 @@ class GameViewModel : ViewModel() {
         paintKey: String,
         beamKey: String,
         engineKey: String,
+        vehicleKey: String,
         unlockedIds: Set<String>
     ) {
         _uiState.update { cur ->
             cur.copy(
                 bestDistKm = bestKm,
                 quality = GraphicsQuality.entries.find { it.key == qualityKey } ?: GraphicsQuality.BALANCED,
-                weather = WeatherMood.entries.find { it.key == weatherKey } ?: WeatherMood.NIGHT_RAIN,
+                weather = WeatherMood.entries.find { it.key == weatherKey } ?: WeatherMood.SUNNY_DAY,
                 soundOn = soundOn,
                 hapticsOn = hapticsOn,
                 steerMode = SteerMode.entries.find { it.key == steerModeKey } ?: SteerMode.BUTTONS,
@@ -154,6 +179,7 @@ class GameViewModel : ViewModel() {
                 paint = TruckPaint.entries.find { it.key == paintKey } ?: TruckPaint.CRIMSON,
                 beamTint = BeamTint.entries.find { it.key == beamKey } ?: BeamTint.HALOGEN,
                 engine = EngineTune.entries.find { it.key == engineKey } ?: EngineTune.STOCK,
+                vehicle = VehicleType.entries.find { it.key == vehicleKey } ?: VehicleType.BIKE,
                 unlockedIds = unlockedIds + GameUiState.DEFAULT_UNLOCKED
             )
         }
@@ -169,11 +195,12 @@ class GameViewModel : ViewModel() {
                 "GAMEOVER" -> GameMode.GAMEOVER
                 else -> GameMode.MENU
             }
-            val weatherKey = o.optString("weather", "NIGHT_RAIN")
+            val weatherKey = o.optString("weather", "SUNNY_DAY")
             val qualityKey = o.optString("quality", "BALANCED")
             val allowGarageSync = System.currentTimeMillis() - lastLocalGarageSyncMs > 500L
             val parsedPois = parseBlips(o.optJSONArray("pois"))
             val parsedVehs = parseBlips(o.optJSONArray("vehs"))
+            val parsedRoads = parseRoadSegments(o.optJSONArray("rsegs"))
 
             _uiState.update { cur ->
                 val incomingCoins = o.optInt("coins", cur.coins).coerceAtLeast(0)
@@ -212,7 +239,11 @@ class GameViewModel : ViewModel() {
                     slip = o.optDouble("slip", cur.slip.toDouble()).toFloat().coerceIn(0f, 1f),
                     gridStep = o.optDouble("gridStep", cur.gridStep.toDouble()).toFloat().coerceAtLeast(50f),
                     pois = parsedPois ?: cur.pois,
-                    vehs = parsedVehs ?: cur.vehs
+                    vehs = parsedVehs ?: cur.vehs,
+                    worldMode = o.optString("worldMode", cur.worldMode),
+                    mapName = o.optString("mapName", cur.mapName),
+                    mapBiome = o.optString("mapBiome", cur.mapBiome),
+                    radarRoads = parsedRoads ?: cur.radarRoads
                 )
             }
         } catch (_: Exception) {
@@ -237,12 +268,78 @@ class GameViewModel : ViewModel() {
         return out
     }
 
+    private fun parseRoadSegments(arr: org.json.JSONArray?): List<RadarRoadSegment>? {
+        if (arr == null) return null
+        val out = ArrayList<RadarRoadSegment>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONArray(i) ?: continue
+            if (item.length() < 5) continue
+            out.add(
+                RadarRoadSegment(
+                    ax = item.optDouble(0, 0.0).toFloat(),
+                    az = item.optDouble(1, 0.0).toFloat(),
+                    bx = item.optDouble(2, 0.0).toFloat(),
+                    bz = item.optDouble(3, 0.0).toFloat(),
+                    tier = item.optInt(4, 1)
+                )
+            )
+        }
+        return out
+    }
+
     fun setSteerMode(mode: SteerMode) {
         _uiState.update { it.copy(steerMode = mode) }
     }
 
     fun setGarageOpen(open: Boolean) {
         _uiState.update { it.copy(garageOpen = open) }
+    }
+
+    fun setMapModalOpen(open: Boolean) {
+        _uiState.update { it.copy(mapModalOpen = open, mapError = if (open) "" else it.mapError) }
+    }
+
+    fun setMapSearching(loading: Boolean) {
+        _uiState.update { it.copy(mapSearching = loading, mapError = if (loading) "" else it.mapError) }
+    }
+
+    fun setMapSearchResults(results: List<PlaceSearchResult>, error: String = "") {
+        _uiState.update { it.copy(mapSearching = false, mapResults = results, mapError = error) }
+    }
+
+    fun setMapLoading(loading: Boolean, status: String = "", error: String = "") {
+        _uiState.update { it.copy(mapLoading = loading, mapStatus = status, mapError = error) }
+    }
+
+    fun onRealMapLoaded(name: String, summary: String) {
+        _uiState.update {
+            it.copy(
+                worldMode = "REAL",
+                mapName = name,
+                mapLoading = false,
+                mapStatus = summary,
+                mapError = "",
+                mapModalOpen = false
+            )
+        }
+    }
+
+    fun onExitRealMap() {
+        _uiState.update {
+            it.copy(
+                worldMode = "OPEN",
+                mapName = "",
+                mapBiome = "",
+                mapStatus = "",
+                radarRoads = emptyList(),
+                mapModalOpen = false
+            )
+        }
+    }
+
+    fun selectVehicle(v: VehicleType) {
+        lastLocalGarageSyncMs = System.currentTimeMillis()
+        _uiState.update { it.copy(vehicle = v) }
     }
 
     fun selectOrBuyPaint(item: TruckPaint): Boolean {

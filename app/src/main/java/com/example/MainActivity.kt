@@ -1,14 +1,20 @@
 package com.example
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -22,8 +28,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -32,13 +40,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.ui.GameHudScreen
 import com.example.ui.theme.HighwayDhabaTheme
 import com.example.ui.theme.NightVoid
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity(), SensorEventListener {
 
@@ -48,6 +60,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var accelerometer: Sensor? = null
     private var smoothedTilt = 0f
+    private var isStreamingTile = false
+    private var lastStreamMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +72,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         prefs = getSharedPreferences("highway_dhaba_prefs", Context.MODE_PRIVATE)
         val savedBest = prefs.getFloat(KEY_BEST_KM, 0f)
         val savedQuality = prefs.getString(KEY_QUALITY, GraphicsQuality.BALANCED.key) ?: GraphicsQuality.BALANCED.key
-        val savedWeather = prefs.getString(KEY_WEATHER, WeatherMood.NIGHT_RAIN.key) ?: WeatherMood.NIGHT_RAIN.key
+        val savedWeather = prefs.getString(KEY_WEATHER, WeatherMood.SUNNY_DAY.key) ?: WeatherMood.SUNNY_DAY.key
         val savedSound = prefs.getBoolean(KEY_SOUND, true)
         val savedHaptics = prefs.getBoolean(KEY_HAPTICS, true)
         val legacyTilt = prefs.getBoolean(KEY_TILT, false)
@@ -70,6 +84,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val savedPaint = prefs.getString(KEY_PAINT, TruckPaint.CRIMSON.key) ?: TruckPaint.CRIMSON.key
         val savedBeam = prefs.getString(KEY_BEAM, BeamTint.HALOGEN.key) ?: BeamTint.HALOGEN.key
         val savedEngine = prefs.getString(KEY_ENGINE, EngineTune.STOCK.key) ?: EngineTune.STOCK.key
+        val savedVehicle = prefs.getString(KEY_VEHICLE, VehicleType.BIKE.key) ?: VehicleType.BIKE.key
         val savedUnlocked = prefs.getStringSet(KEY_UNLOCKED, emptySet())?.toSet() ?: emptySet()
 
         viewModel.setInitialPreferences(
@@ -83,6 +98,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             paintKey = savedPaint,
             beamKey = savedBeam,
             engineKey = savedEngine,
+            vehicleKey = savedVehicle,
             unlockedIds = savedUnlocked
         )
 
@@ -93,6 +109,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             override fun handleOnBackPressed() {
                 val s = viewModel.uiState.value
                 when {
+                    s.mapModalOpen -> viewModel.setMapModalOpen(false)
                     s.garageOpen -> viewModel.setGarageOpen(false)
                     s.mode == GameMode.PLAYING -> callJs("window.HighwayGame && window.HighwayGame.pause();")
                     s.mode == GameMode.PAUSED -> callJs("window.HighwayGame && window.HighwayGame.resume();")
@@ -107,6 +124,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         setContent {
             HighwayDhabaTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val locationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { permissions ->
+                    val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                    if (granted) {
+                        loadCurrentGpsLocation()
+                    } else {
+                        viewModel.setMapLoading(
+                            loading = false,
+                            error = "Location permission denied. Search or pick a city."
+                        )
+                    }
+                }
 
                 DisposableEffect(Unit) {
                     onDispose {
@@ -172,6 +203,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         },
                         onOpenGarage = { viewModel.setGarageOpen(true) },
                         onCloseGarage = { viewModel.setGarageOpen(false) },
+                        onSelectVehicle = { v ->
+                            viewModel.selectVehicle(v)
+                            persistAndSyncGarage()
+                        },
                         onSelectPaint = { paint ->
                             if (viewModel.selectOrBuyPaint(paint)) persistAndSyncGarage()
                         },
@@ -180,10 +215,212 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         },
                         onSelectEngine = { tune ->
                             if (viewModel.selectOrBuyEngine(tune)) persistAndSyncGarage()
-                        }
+                        },
+                        onOpenRealMap = { viewModel.setMapModalOpen(true) },
+                        onCloseRealMap = { viewModel.setMapModalOpen(false) },
+                        onSearchPlace = { query -> searchRealPlaces(query) },
+                        onSelectPlace = { place -> loadRealPlace(place) },
+                        onUseGps = {
+                            val hasFine = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCoarse = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasFine || hasCoarse) {
+                                loadCurrentGpsLocation()
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        onExitRealMap = { exitRealMapMode() }
                     )
                 }
             }
+        }
+    }
+
+    private fun searchRealPlaces(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            viewModel.setMapSearchResults(emptyList(), error = "Enter at least 2 characters.")
+            return
+        }
+        viewModel.setMapSearching(true)
+        lifecycleScope.launch {
+            RealMapRepository.searchPlaces(trimmed)
+                .onSuccess { results ->
+                    val err = if (results.isEmpty()) "No matching place found. Try another name." else ""
+                    viewModel.setMapSearchResults(results, error = err)
+                }
+                .onFailure {
+                    viewModel.setMapSearchResults(
+                        emptyList(),
+                        error = "Search failed. Check internet connection."
+                    )
+                }
+        }
+    }
+
+    private fun loadRealPlace(place: PlaceSearchResult) {
+        viewModel.setMapLoading(loading = true, status = "Loading ${place.name}...")
+        lifecycleScope.launch {
+            RealMapRepository.fetchMapArea(place.name, place.lat, place.lon)
+                .onSuccess { bundle ->
+                    if (bundle.roadCount == 0) {
+                        viewModel.setMapLoading(
+                            loading = false,
+                            error = "No drivable roads found here. Try a nearby town or city."
+                        )
+                        return@onSuccess
+                    }
+                    val quotedJson = JSONObject.quote(bundle.payloadJson)
+                    callJs("window.HighwayGame && window.HighwayGame.loadRealMap($quotedJson);")
+                    val elevSpan = bundle.maxElevM - bundle.minElevM
+                    val summary = "${bundle.roadCount} roads • ${bundle.buildingCount} bldgs • ${elevSpan}m climb"
+                    viewModel.onRealMapLoaded(bundle.placeName, summary)
+                }
+                .onFailure {
+                    viewModel.setMapLoading(
+                        loading = false,
+                        error = "Could not load real map data. Check internet and retry."
+                    )
+                }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun loadCurrentGpsLocation() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            viewModel.setMapLoading(
+                loading = false,
+                error = "Location permission required for GPS."
+            )
+            return
+        }
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            viewModel.setMapLoading(
+                loading = false,
+                error = "Location service unavailable. Search or pick a city."
+            )
+            return
+        }
+
+        val providers = buildList {
+            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                add(LocationManager.NETWORK_PROVIDER)
+            }
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+
+        val bestLast = providers.mapNotNull { provider ->
+            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+
+        if (bestLast != null) {
+            loadFromGpsLocation(bestLast)
+            return
+        }
+
+        val activeProvider = providers.firstOrNull { it != LocationManager.PASSIVE_PROVIDER }
+        if (activeProvider == null) {
+            viewModel.setMapLoading(
+                loading = false,
+                error = "Turn on device GPS or search a city manually."
+            )
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            viewModel.setMapLoading(loading = true, status = "Acquiring GPS fix...")
+            val signal = CancellationSignal()
+            runCatching {
+                lm.getCurrentLocation(activeProvider, signal, mainExecutor) { loc ->
+                    if (loc != null) {
+                        loadFromGpsLocation(loc)
+                    } else {
+                        viewModel.setMapLoading(
+                            loading = false,
+                            error = "Could not get GPS fix. Search or pick a quick spot."
+                        )
+                    }
+                }
+            }.onFailure {
+                viewModel.setMapLoading(
+                    loading = false,
+                    error = "GPS lookup failed. Search or pick a quick spot."
+                )
+            }
+        } else {
+            viewModel.setMapLoading(
+                loading = false,
+                error = "No cached GPS fix yet. Search or pick a quick spot."
+            )
+        }
+    }
+
+    private fun loadFromGpsLocation(location: Location) {
+        val place = PlaceSearchResult(
+            name = "My GPS Area",
+            subtitle = "${"%.4f".format(location.latitude)}, ${"%.4f".format(location.longitude)}",
+            lat = location.latitude,
+            lon = location.longitude
+        )
+        loadRealPlace(place)
+    }
+
+    private fun exitRealMapMode() {
+        viewModel.onExitRealMap()
+        callJs("window.HighwayGame && window.HighwayGame.exitRealMap();")
+    }
+
+    private fun maybeStreamNextRealTile(rawJson: String) {
+        if (isStreamingTile) return
+        val now = System.currentTimeMillis()
+        if (now - lastStreamMs < 35_000L) return
+        val edge = runCatching { JSONObject(rawJson).optJSONArray("edgeTile") }.getOrNull() ?: return
+        if (edge.length() < 2) return
+        val nextLat = edge.optDouble(0, Double.NaN)
+        val nextLon = edge.optDouble(1, Double.NaN)
+        if (nextLat.isNaN() || nextLon.isNaN()) return
+
+        isStreamingTile = true
+        lastStreamMs = now
+        val areaLabel = viewModel.uiState.value.mapName.ifBlank { "Next Area" }
+        lifecycleScope.launch {
+            RealMapRepository.fetchMapArea(areaLabel, nextLat, nextLon)
+                .onSuccess { bundle ->
+                    if (bundle.roadCount > 0 && viewModel.uiState.value.worldMode == "REAL") {
+                        val quotedJson = JSONObject.quote(bundle.payloadJson)
+                        callJs("window.HighwayGame && window.HighwayGame.loadRealMap($quotedJson, true);")
+                        val elevSpan = bundle.maxElevM - bundle.minElevM
+                        viewModel.onRealMapLoaded(
+                            bundle.placeName,
+                            "${bundle.roadCount} roads • ${bundle.buildingCount} bldgs • ${elevSpan}m climb"
+                        )
+                    }
+                }
+            isStreamingTile = false
         }
     }
 
@@ -194,12 +431,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             .putString(KEY_PAINT, s.paint.key)
             .putString(KEY_BEAM, s.beamTint.key)
             .putString(KEY_ENGINE, s.engine.key)
+            .putString(KEY_VEHICLE, s.vehicle.key)
             .putStringSet(KEY_UNLOCKED, s.unlockedIds)
             .apply()
         callJs(
             "window.HighwayGame && (" +
                 "window.HighwayGame.setCoins(${s.coins})," +
-                "window.HighwayGame.setGarage('${s.paint.key}','${s.beamTint.key}','${s.engine.key}')" +
+                "window.HighwayGame.setGarage('${s.paint.key}','${s.beamTint.key}','${s.engine.key}','${s.vehicle.key}')" +
             ");"
         )
     }
@@ -209,7 +447,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val bridge = GameBridge(
             context = context.applicationContext,
             onTelemetryReceived = { json ->
-                runOnUiThread { viewModel.updateFromTelemetryJson(json) }
+                runOnUiThread {
+                    viewModel.updateFromTelemetryJson(json)
+                    maybeStreamNextRealTile(json)
+                }
             },
             onSaveBestDistance = { bestKm ->
                 val cur = prefs.getFloat(KEY_BEST_KM, 0f)
@@ -227,7 +468,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             // Do NOT force LAYER_TYPE_HARDWARE on WebView — manifest hardwareAccelerated="true"
             // lets Chromium's GPU compositor present WebGL directly without blanking the canvas
             // on ColorOS / Mali / Adreno Android WebViews.
-            setBackgroundColor(android.graphics.Color.parseColor("#060E18"))
+            setBackgroundColor(android.graphics.Color.parseColor("#7BB4E0"))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -274,7 +515,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     callJs(
                         "window.HighwayGame && (" +
                             "window.HighwayGame.initBest(${s.bestDistKm})," +
-                            "window.HighwayGame.initProgress(${s.coins},'${s.paint.key}','${s.beamTint.key}','${s.engine.key}')," +
+                            "window.HighwayGame.initProgress(${s.coins},'${s.paint.key}','${s.beamTint.key}','${s.engine.key}','${s.vehicle.key}')," +
                             "$initQualityScript," +
                             "window.HighwayGame.setWeather('${s.weather.key}')," +
                             "window.HighwayGame.setSound(${s.soundOn})," +
@@ -394,6 +635,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         private const val KEY_PAINT = "garage_paint"
         private const val KEY_BEAM = "garage_beam"
         private const val KEY_ENGINE = "garage_engine"
+        private const val KEY_VEHICLE = "garage_vehicle"
         private const val KEY_UNLOCKED = "garage_unlocked"
     }
 }

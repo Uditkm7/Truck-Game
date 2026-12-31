@@ -58,6 +58,7 @@ import com.example.BeamTint
 import com.example.EngineTune
 import com.example.GameUiState
 import com.example.TruckPaint
+import com.example.VehicleType
 import com.example.ui.theme.DhabaAmber
 import com.example.ui.theme.DhabaEmerald
 import com.example.ui.theme.DhabaMarigold
@@ -200,6 +201,7 @@ fun VirtualSteeringWheel(
 @Composable
 fun GarageOverlay(
     state: GameUiState,
+    onSelectVehicle: (VehicleType) -> Unit,
     onSelectPaint: (TruckPaint) -> Unit,
     onSelectBeam: (BeamTint) -> Unit,
     onSelectEngine: (EngineTune) -> Unit,
@@ -258,8 +260,24 @@ fun GarageOverlay(
                     }
                 }
 
-                // Truck Paint Swatches
-                GarageSectionRow(label = "CAB PAINT") {
+                // Vehicle Type Switcher (Bike + Rider / Highway Truck)
+                GarageSectionRow(label = "VEHICLE") {
+                    VehicleType.entries.forEach { v ->
+                        val equipped = state.vehicle == v
+                        GarageItemCard(
+                            label = v.label,
+                            price = 0,
+                            unlocked = true,
+                            equipped = equipped,
+                            canAfford = true,
+                            swatchColor = if (equipped) DhabaMarigold else RainCyan,
+                            onClick = { onSelectVehicle(v) }
+                        )
+                    }
+                }
+
+                // Body / Tank Paint Swatches
+                GarageSectionRow(label = "BODY PAINT") {
                     TruckPaint.entries.forEach { paint ->
                         val unlocked = state.unlockedIds.contains("paint:${paint.key}")
                         val equipped = state.paint == paint

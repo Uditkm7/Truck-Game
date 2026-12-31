@@ -1,6 +1,6 @@
 // Highway Dhaba 3D — Custom Procedural PBR GLSL Shaders (WebGL 1.0 compatible)
-// Implements: Clear Coat, Wet Asphalt Roughness/Puddles, ACES Filmic Tone Mapping,
-// Exponential Volumetric Fog, Procedural HDRI Night/Dusk Sky Dome, Additive Light Cones & Particles.
+// Implements: Clear Coat, Sunlit Asphalt Roughness, ACES Filmic Tone Mapping,
+// Atmospheric Daylight Haze, Procedural Sunny/Golden/Rain Sky Dome, Soft Cones & Particles.
 
 (function (global) {
   'use strict';
@@ -111,8 +111,8 @@
       float puddleMask = 0.0;
       if (uUseRoughTex > 0.5) {
         vec3 rt = texture2D(uRoughTex, uv).rgb;
-        rough = mix(0.68, 0.05, rt.r * uWetness);
-        puddleMask = rt.r * uWetness;
+        rough = mix(0.84, 0.42, rt.r * uWetness);
+        puddleMask = rt.r * uWetness * 0.55;
       }
 
       vec3 N = normalize(vNormal);
@@ -132,39 +132,39 @@
       vec3 H = normalize(L + V);
       float ndv = max(dot(N, V), 0.0);
 
-      // Moody night hemisphere ambient fill (cool indigo sky above, near-black wet ground below)
+      // Natural daylight hemisphere ambient fill (sky blue above, warm sunlit ground bounce below)
       float hemi = N.y * 0.5 + 0.5;
-      vec3 flashAmb = vec3(0.45, 0.58, 0.92) * uLightning;
-      vec3 col = albedo * mix(uAmbientColor * 0.22 + flashAmb * 0.18, uAmbientColor * 1.12 + flashAmb, hemi);
+      vec3 flashAmb = vec3(0.28, 0.34, 0.44) * uLightning;
+      vec3 col = albedo * mix(uAmbientColor * 0.56 + flashAmb * 0.14, uAmbientColor * 1.12 + flashAmb, hemi);
 
-      // Directional moonlight diffuse + crisp GGX-like specular highlight
+      // Directional sunlight diffuse + soft controlled specular highlight
       float ndl = max(dot(N, L), 0.0);
-      vec3 diff = albedo * (1.0 - uMetalness * 0.72) * ndl;
-      float shininess = mix(160.0, 8.0, rough * rough);
+      vec3 diff = albedo * (1.0 - uMetalness * 0.58) * ndl;
+      float shininess = mix(110.0, 10.0, rough * rough);
       float ndh = max(dot(N, H), 0.0001);
-      vec3 f0 = mix(vec3(0.04), albedo, uMetalness);
+      vec3 f0 = mix(vec3(0.03), albedo, uMetalness);
       float fres = pow(max(1.0 - ndv, 0.0001), 4.0);
-      vec3 specColor = mix(f0, vec3(1.0), fres * (1.0 - rough * 0.68));
-      vec3 spec = specColor * pow(ndh, shininess) * mix(1.85, 0.16, rough);
+      vec3 specColor = mix(f0, vec3(1.0), fres * (1.0 - rough * 0.84));
+      vec3 spec = specColor * pow(ndh, shininess) * mix(0.42, 0.04, rough);
 
-      // Clear-coat dual-lobe specular + subtle horizon rim sheen for painted truck cab
+      // Restrained satin clear-coat highlight (no plastic/mirror glare)
       if (uClearCoat > 0.01) {
-        float ccSpec = pow(ndh, 110.0) * (0.8 + 2.2 * fres) * uClearCoat;
+        float ccSpec = pow(ndh, 96.0) * (0.18 + 0.36 * fres) * uClearCoat;
         vec3 R = reflect(-V, N);
-        vec3 envRefl = mix(uFogColor * 0.45, uMoonColor * 1.35, clamp(R.y * 0.9 + 0.25, 0.0, 1.0));
-        col += envRefl * (0.06 + 0.42 * fres) * uClearCoat;
-        spec += vec3(0.95, 0.97, 1.0) * ccSpec;
+        vec3 envRefl = mix(uFogColor * 0.38, uMoonColor * 0.32, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
+        col += envRefl * (0.012 + 0.06 * fres) * uClearCoat;
+        spec += vec3(1.0, 0.99, 0.95) * ccSpec;
       }
 
       col += (diff + spec) * uMoonColor;
 
-      // Wet tarmac puddle mirror reflections (reflects moonlit sky & rippling raindrops!)
+      // Subtle damp asphalt sheen (low mirror intensity so road stays readable)
       if (puddleMask > 0.04) {
         vec3 R = reflect(-V, N);
-        vec3 skyRefl = mix(uFogColor * 1.15, uMoonColor * 1.45, clamp(R.y * 1.6 + 0.1, 0.0, 1.0));
-        float pFres = 0.22 + 0.78 * pow(max(1.0 - ndv, 0.0001), 3.0);
+        vec3 skyRefl = mix(uFogColor * 0.82, uMoonColor * 0.72, clamp(R.y * 1.4 + 0.1, 0.0, 1.0));
+        float pFres = 0.16 + 0.84 * pow(max(1.0 - ndv, 0.0001), 3.0);
         float rip = sin(vWorldPos.x * 18.0 + uTime * 9.5) * sin(vWorldPos.z * 18.0 - uTime * 8.0);
-        col = mix(col, skyRefl * (0.72 + 0.18 * rip), puddleMask * pFres * 0.58);
+        col = mix(col, skyRefl * (0.68 + 0.10 * rip), puddleMask * pFres * 0.18);
       }
 
       // Dynamic point lights (warm amber Dhabas, sodium streetlamps, oncoming bright headlights)
@@ -178,9 +178,9 @@
           att = att * att * (1.25 - 0.25 * att);
           float lndl = max(dot(N, ldir), 0.0);
           vec3 lh = normalize(ldir + V);
-          float lShin = mix(96.0, 6.0, rough * rough);
-          float lSpec = pow(max(dot(N, lh), 0.0001), lShin) * (1.6 + puddleMask * 6.5 + uClearCoat * 2.6);
-          col += (albedo * lndl * 1.35 + mix(vec3(1.0), uLightCol[i], 0.45) * lSpec * 0.85) * uLightCol[i] * att;
+          float lShin = mix(84.0, 8.0, rough * rough);
+          float lSpec = pow(max(dot(N, lh), 0.0001), lShin) * (0.42 + puddleMask * 1.05 + uClearCoat * 0.55);
+          col += (albedo * lndl * 1.35 + mix(vec3(1.0), uLightCol[i], 0.45) * lSpec * 0.42) * uLightCol[i] * att;
         }
       }
 
@@ -196,10 +196,10 @@
         distAtt *= distAtt;
         float beamNdl = max(dot(N, -fDir), 0.0);
         vec3 bH = normalize(-fDir + V);
-        float bSpec = pow(max(dot(N, bH), 0.0001), mix(72.0, 8.0, rough)) * (0.55 + puddleMask * 4.2);
+        float bSpec = pow(max(dot(N, bH), 0.0001), mix(64.0, 10.0, rough)) * (0.16 + puddleMask * 0.72);
         vec3 beamCol = uHeadColor;
         float boost = (1.0 + core * 0.9) * uHeadPower;
-        col += (albedo * beamNdl * 2.4 + beamCol * bSpec) * beamCol * cone * distAtt * boost;
+        col += (albedo * beamNdl * 2.3 + beamCol * bSpec) * beamCol * cone * distAtt * boost;
       }
 
       // Emissive lights stay vivid and glowing in ACES filmic space
@@ -269,45 +269,35 @@
     void main() {
       vec3 d = normalize(vDir);
       float elev = clamp(d.y, 0.0001, 1.0);
-      vec3 sky = mix(uHorizonColor, uZenithColor, pow(elev, 0.48));
+      vec3 sky = mix(uHorizonColor, uZenithColor, pow(elev, 0.52));
 
-      // Drifting layered midnight clouds lit subtly on edges by moonlight
-      if (d.y > 0.015) {
-        vec2 cuv = d.xz / (d.y + 0.16) * 1.6 + vec2(uTime * 0.014, uTime * 0.005);
-        float c = fbm(cuv);
-        float c2 = fbm(cuv * 2.1 - vec2(uTime * 0.008, 0.0));
-        float cloud = c * 0.72 + c2 * 0.28;
-        float cMask = smoothstep(0.46, 0.82, cloud) * smoothstep(0.015, 0.22, d.y);
-        float rim = smoothstep(0.48, 0.76, cloud) * pow(max(dot(d, normalize(uMoonDir)), 0.0), 4.0);
-        vec3 cloudCol = mix(uZenithColor * 0.9, uHorizonColor * 1.45, c) + uMoonColor * rim * 0.95;
-        cloudCol += vec3(0.75, 0.86, 1.25) * uLightning * smoothstep(0.38, 0.85, cloud);
-        sky = mix(sky, cloudCol, cMask * 0.62);
-      }
-      sky += vec3(0.38, 0.48, 0.78) * uLightning * (0.35 + 0.65 * (1.0 - elev));
-
-      // Crisp Moon disc + clean atmospheric blue-silver halo
+      // Warm horizon atmospheric glow near sun azimuth
       float md = max(dot(d, normalize(uMoonDir)), 0.0001);
-      float halo = pow(md, 18.0) * 0.24 + pow(md, 160.0) * 0.55;
-      float disc = smoothstep(0.9985, 0.9992, md);
-      sky += uMoonColor * (halo + disc * 2.1);
+      float sunScatter = pow(md, 6.0) * (1.0 - elev * 0.65) * 0.22;
+      sky += uMoonColor * sunScatter;
 
-      // Crisp pinpoint twinkling stars (no blocky squares!)
-      if (uStarVis > 0.02 && d.y > 0.06) {
-        vec2 sp = d.xz / (d.y + 0.28) * 115.0;
-        vec2 sg = floor(sp);
-        vec2 sf = fract(sp) - 0.5;
-        float s = hash(sg);
-        if (s > 0.988) {
-          vec2 jitter = vec2(hash(sg + 1.7) - 0.5, hash(sg + 4.3) - 0.5) * 0.55;
-          float starDist = length(sf - jitter);
-          float dotMask = smoothstep(0.22, 0.04, starDist);
-          float tw = 0.55 + 0.45 * sin(uTime * 3.2 + s * 220.0);
-          float br = (s - 0.988) * 85.0;
-          sky += vec3(0.82, 0.91, 1.0) * dotMask * tw * (0.45 + br * 0.55) * uStarVis * smoothstep(0.06, 0.28, d.y);
-        }
+      // Soft sunlit cumulus clouds drifting across the daytime sky
+      if (d.y > 0.015) {
+        vec2 cuv = d.xz / (d.y + 0.22) * 1.45 + vec2(uTime * 0.010, uTime * 0.004);
+        float c = fbm(cuv);
+        float c2 = fbm(cuv * 2.15 - vec2(uTime * 0.006, 0.0));
+        float cloud = c * 0.72 + c2 * 0.28;
+        float cMask = smoothstep(0.47, 0.80, cloud) * smoothstep(0.015, 0.20, d.y);
+        float sunLit = smoothstep(0.42, 0.82, cloud);
+        float rim = smoothstep(0.46, 0.78, cloud) * pow(md, 3.5);
+        vec3 shadeBase = mix(uHorizonColor * 0.82, uZenithColor * 0.85, 0.35);
+        vec3 brightTop = mix(vec3(0.92, 0.95, 0.98), uMoonColor * 1.05, 0.28);
+        vec3 cloudCol = mix(shadeBase, brightTop, sunLit) + uMoonColor * rim * 0.28;
+        cloudCol += vec3(0.28, 0.32, 0.42) * uLightning * smoothstep(0.38, 0.85, cloud);
+        sky = mix(sky, cloudCol, cMask * 0.74);
       }
 
-      sky = colorGrade(sky, uExposure, vec3(0.90, 0.96, 1.06), vec3(1.04, 1.0, 0.96));
+      // Crisp daytime Sun disc + soft golden atmospheric halo
+      float halo = pow(md, 20.0) * 0.16 + pow(md, 140.0) * 0.42;
+      float disc = smoothstep(0.9978, 0.9988, md);
+      sky += uMoonColor * (halo + disc * 1.85);
+
+      sky = colorGrade(sky, uExposure, vec3(0.98, 0.99, 1.02), vec3(1.02, 1.00, 0.97));
       gl_FragColor = vec4(sky, 1.0);
     }
   `;

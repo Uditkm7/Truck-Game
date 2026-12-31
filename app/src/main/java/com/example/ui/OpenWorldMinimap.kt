@@ -77,20 +77,38 @@ fun OpenWorldMinimap(state: GameUiState, modifier: Modifier = Modifier) {
                 style = Stroke(width = 1.dp.toPx())
             )
 
-            // Draw N-S and E-W highway grid lines within radar radius
-            val step = state.gridStep
-            val gx0 = round(state.px / step) * step
-            val gz0 = round(state.pz / step) * step
-            for (k in -1..1) {
-                val roadX = gx0 + k * step - state.px
-                val p1 = toRadar(roadX, -rangeM * 1.4f)
-                val p2 = toRadar(roadX, rangeM * 1.4f)
-                drawLine(Color(0x99647A96), p1, p2, strokeWidth = 3.2.dp.toPx())
+            // Draw real OSM road segments in REAL mode, or infinite grid lines in OPEN mode
+            if (state.worldMode == "REAL" && state.radarRoads.isNotEmpty()) {
+                for (seg in state.radarRoads) {
+                    val p1 = toRadar(seg.ax, seg.az)
+                    val p2 = toRadar(seg.bx, seg.bz)
+                    val col = when (seg.tier) {
+                        3 -> Color(0xDDFFA640)
+                        2 -> Color(0xCCE0ECF8)
+                        else -> Color(0x9988A0BA)
+                    }
+                    val sw = when (seg.tier) {
+                        3 -> 3.6.dp.toPx()
+                        2 -> 2.4.dp.toPx()
+                        else -> 1.5.dp.toPx()
+                    }
+                    drawLine(col, p1, p2, strokeWidth = sw)
+                }
+            } else {
+                val step = state.gridStep
+                val gx0 = round(state.px / step) * step
+                val gz0 = round(state.pz / step) * step
+                for (k in -1..1) {
+                    val roadX = gx0 + k * step - state.px
+                    val p1 = toRadar(roadX, -rangeM * 1.4f)
+                    val p2 = toRadar(roadX, rangeM * 1.4f)
+                    drawLine(Color(0x99647A96), p1, p2, strokeWidth = 3.2.dp.toPx())
 
-                val roadZ = gz0 + k * step - state.pz
-                val q1 = toRadar(-rangeM * 1.4f, roadZ)
-                val q2 = toRadar(rangeM * 1.4f, roadZ)
-                drawLine(Color(0x99647A96), q1, q2, strokeWidth = 3.2.dp.toPx())
+                    val roadZ = gz0 + k * step - state.pz
+                    val q1 = toRadar(-rangeM * 1.4f, roadZ)
+                    val q2 = toRadar(rangeM * 1.4f, roadZ)
+                    drawLine(Color(0x99647A96), q1, q2, strokeWidth = 3.2.dp.toPx())
+                }
             }
 
             // Nearby traffic dots

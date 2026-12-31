@@ -56,11 +56,11 @@
 
     const rnd = seeded(4049);
 
-    // Base dark wet night tarmac (rich deep charcoal bitumen)
-    ctx.fillStyle = '#181e26';
+    // Base sunlit Indian highway tarmac (clean medium charcoal bitumen)
+    ctx.fillStyle = '#3c424a';
     ctx.fillRect(0, 0, size, size);
 
-    // Default roughness base (dark = matte tarmac, bright = mirror-slick rain puddle)
+    // Default roughness base (dark = matte tarmac, bright = slight damp patch)
     rctx.fillStyle = '#141414';
     rctx.fillRect(0, 0, size, size);
 
@@ -68,12 +68,12 @@
     for (let i = 0; i < 18000; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
-      const v = Math.floor(14 + rnd() * 26);
-      ctx.fillStyle = `rgb(${v},${v + 2},${v + 7})`;
+      const v = Math.floor(46 + rnd() * 34);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
       ctx.fillRect(x, y, 2, 2);
     }
     // Subtle dark tar seams
-    ctx.strokeStyle = 'rgba(6,8,12,0.7)';
+    ctx.strokeStyle = 'rgba(26,28,32,0.55)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 6; i++) {
       let cx = 60 + rnd() * (size - 120), cy = rnd() * size;
@@ -82,26 +82,26 @@
       ctx.stroke();
     }
 
-    // Glossy worn tire tracks on left & right lanes
+    // Subtle worn tire tracks on left & right lanes
     const drawTrack = (cx) => {
       const g = ctx.createLinearGradient(cx - 28, 0, cx + 28, 0);
       g.addColorStop(0, 'rgba(0,0,0,0)');
-      g.addColorStop(0.5, 'rgba(5,7,11,0.62)');
+      g.addColorStop(0.5, 'rgba(24,26,30,0.42)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.fillRect(cx - 28, 0, 56, size);
 
       const rg = rctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
-      rg.addColorStop(0, 'rgba(120,0,0,0)');
-      rg.addColorStop(0.5, 'rgba(205,0,0,0.65)');
-      rg.addColorStop(1, 'rgba(120,0,0,0)');
+      rg.addColorStop(0, 'rgba(90,0,0,0)');
+      rg.addColorStop(0.5, 'rgba(145,0,0,0.48)');
+      rg.addColorStop(1, 'rgba(90,0,0,0)');
       rctx.fillStyle = rg;
       rctx.fillRect(cx - 24, 0, 48, size);
     };
     drawTrack(110); drawTrack(178);
     drawTrack(334); drawTrack(402);
 
-    // Organic rain puddles (high-contrast mirror slick zones in roughness map)
+    // Subtle damp patches (only active when Day Rain wetness > 0)
     const puddles = [
       { x: 132, y: 120, rx: 50, ry: 94 },
       { x: 378, y: 270, rx: 56, ry: 102 },
@@ -111,9 +111,9 @@
     ];
     puddles.forEach((p) => {
       const pg = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, Math.max(p.rx, p.ry));
-      pg.addColorStop(0, 'rgba(4,7,14,0.72)');
-      pg.addColorStop(0.75, 'rgba(6,10,18,0.4)');
-      pg.addColorStop(1, 'rgba(6,10,18,0)');
+      pg.addColorStop(0, 'rgba(24,28,34,0.34)');
+      pg.addColorStop(0.75, 'rgba(30,34,40,0.18)');
+      pg.addColorStop(1, 'rgba(30,34,40,0)');
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.scale(1, p.ry / p.rx);
@@ -122,8 +122,8 @@
       ctx.restore();
 
       const rdg = rctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, p.rx);
-      rdg.addColorStop(0, 'rgba(255,255,255,1.0)');
-      rdg.addColorStop(0.7, 'rgba(235,235,235,0.88)');
+      rdg.addColorStop(0, 'rgba(200,200,200,0.85)');
+      rdg.addColorStop(0.7, 'rgba(170,170,170,0.65)');
       rdg.addColorStop(1, 'rgba(0,0,0,0)');
       rctx.save();
       rctx.translate(p.x, p.y);
@@ -133,12 +133,12 @@
       rctx.restore();
     });
 
-    // Edge gravel shoulders & crisp Indian NH reflective white edge stripes
-    ctx.fillStyle = '#241d17';
+    // Edge sunlit sandy gravel shoulders & crisp Indian NH white edge stripes
+    ctx.fillStyle = '#7e6950';
     ctx.fillRect(0, 0, 26, size);
     ctx.fillRect(size - 26, 0, 26, size);
 
-    ctx.fillStyle = '#dde4ec';
+    ctx.fillStyle = '#f0f3f6';
     ctx.fillRect(30, 0, 9, size);
     ctx.fillRect(size - 39, 0, 9, size);
 
@@ -392,20 +392,20 @@
     const ctx = c.getContext('2d');
     const rnd = seeded(7723);
 
-    // Rich dark earthy rural plains (dark olive grass + wet loam soil)
-    ctx.fillStyle = '#141c15';
+    // Vibrant sunlit Indian rural plains (lush olive grass, golden fields & warm loam soil)
+    ctx.fillStyle = '#5a7a3e';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle organic meadow / plowed field patches
+    // Subtle organic meadow / sunlit harvest field patches
     for (let i = 0; i < 42; i++) {
       const px = rnd() * size, py = rnd() * size;
       const rx = 38 + rnd() * 90, ry = 32 + rnd() * 82;
       const kind = rnd();
       const col = kind < 0.45
-        ? `rgba(22,34,20,${0.32 + rnd() * 0.25})`
+        ? `rgba(74,114,48,${0.38 + rnd() * 0.25})`
         : kind < 0.8
-          ? `rgba(38,29,20,${0.26 + rnd() * 0.25})`
-          : `rgba(14,22,16,${0.38 + rnd() * 0.22})`;
+          ? `rgba(148,128,74,${0.30 + rnd() * 0.22})`
+          : `rgba(116,96,64,${0.32 + rnd() * 0.22})`;
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.ellipse(px, py, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
@@ -415,18 +415,18 @@
     for (let i = 0; i < 9500; i++) {
       const x = rnd() * size, y = rnd() * size;
       const v = rnd();
-      if (v < 0.5) {
-        const g = Math.floor(20 + rnd() * 24);
-        ctx.fillStyle = `rgb(${g - 5},${g + 4},${g - 6})`;
+      if (v < 0.55) {
+        const g = Math.floor(82 + rnd() * 44);
+        ctx.fillStyle = `rgb(${g - 14},${g + 16},${g - 32})`;
       } else {
-        const d = Math.floor(28 + rnd() * 24);
-        ctx.fillStyle = `rgb(${d + 6},${d},${d - 7})`;
+        const d = Math.floor(110 + rnd() * 38);
+        ctx.fillStyle = `rgb(${d + 18},${d + 2},${d - 28})`;
       }
       ctx.fillRect(x, y, 2, 2);
     }
-    // Subtle dark wet sheen streaks
+    // Subtle sunlit soil variation patches
     for (let i = 0; i < 16; i++) {
-      ctx.fillStyle = 'rgba(8,14,18,0.22)';
+      ctx.fillStyle = 'rgba(138,118,78,0.18)';
       ctx.beginPath();
       ctx.ellipse(rnd() * size, rnd() * size, 18 + rnd() * 44, 12 + rnd() * 28, rnd() * 3.14, 0, Math.PI * 2);
       ctx.fill();
@@ -441,7 +441,7 @@
       ['GURPREET DHABA', '24x7 OPEN • FREE PARATHA'],
       ['PUNJABI TADKA', 'HIGHWAY REST STOP'],
       ['HIMALAYA DHABA', 'TEA • DIESEL • PARKING'],
-      ['RAJU DHABA', 'NH-44 NIGHT SPECIAL']
+      ['RAJU DHABA', 'NH-44 HIGHWAY SPECIAL']
     ];
     return {
       roadDiff: road.diff,

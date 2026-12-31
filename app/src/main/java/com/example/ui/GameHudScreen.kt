@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Shield
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.Highlight
+import com.example.PlaceSearchResult
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -83,6 +85,7 @@ import com.example.GraphicsQuality
 import com.example.R
 import com.example.SteerMode
 import com.example.TruckPaint
+import com.example.VehicleType
 import com.example.WeatherMood
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DhabaAmber
@@ -116,9 +119,16 @@ fun GameHudScreen(
     onToggleAutoDrs: (Boolean) -> Unit,
     onOpenGarage: () -> Unit,
     onCloseGarage: () -> Unit,
+    onSelectVehicle: (VehicleType) -> Unit,
     onSelectPaint: (TruckPaint) -> Unit,
     onSelectBeam: (BeamTint) -> Unit,
-    onSelectEngine: (EngineTune) -> Unit
+    onSelectEngine: (EngineTune) -> Unit,
+    onOpenRealMap: () -> Unit,
+    onCloseRealMap: () -> Unit,
+    onSearchPlace: (String) -> Unit,
+    onSelectPlace: (PlaceSearchResult) -> Unit,
+    onUseGps: () -> Unit,
+    onExitRealMap: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -162,6 +172,25 @@ fun GameHudScreen(
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         color = fpsColor
                     )
+                }
+                if (state.worldMode == "REAL" && state.mapName.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(GlassSurface.copy(alpha = 0.78f))
+                            .border(1.dp, RainCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (state.mapBiome.isNotEmpty()) {
+                                "MAP • ${state.mapName.uppercase()} • ${state.mapBiome.uppercase()}"
+                            } else {
+                                "MAP • ${state.mapName.uppercase()}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                            color = RainCyan
+                        )
+                    }
                 }
                 OpenWorldMinimap(state = state)
             }
@@ -318,7 +347,7 @@ fun GameHudScreen(
 
         // Live-animated Start Menu Overlay
         AnimatedVisibility(
-            visible = state.mode == GameMode.MENU && !state.garageOpen,
+            visible = state.mode == GameMode.MENU && !state.garageOpen && !state.mapModalOpen,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -327,6 +356,7 @@ fun GameHudScreen(
                 state = state,
                 onStart = onStart,
                 onOpenGarage = onOpenGarage,
+                onOpenRealMap = onOpenRealMap,
                 onSelectWeather = onSelectWeather,
                 onSelectQuality = onSelectQuality
             )
@@ -334,7 +364,7 @@ fun GameHudScreen(
 
         // Pause & Settings Glass Overlay
         AnimatedVisibility(
-            visible = state.mode == GameMode.PAUSED && !state.garageOpen,
+            visible = state.mode == GameMode.PAUSED && !state.garageOpen && !state.mapModalOpen,
             enter = fadeIn() + scaleIn(initialScale = 0.96f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -344,6 +374,7 @@ fun GameHudScreen(
                 onResume = onResume,
                 onRestart = onRestart,
                 onOpenGarage = onOpenGarage,
+                onOpenRealMap = onOpenRealMap,
                 onSelectQuality = onSelectQuality,
                 onSelectWeather = onSelectWeather,
                 onToggleSound = onToggleSound,
@@ -355,17 +386,35 @@ fun GameHudScreen(
 
         // Garage Customization Overlay
         AnimatedVisibility(
-            visible = state.garageOpen,
+            visible = state.garageOpen && !state.mapModalOpen,
             enter = fadeIn() + scaleIn(initialScale = 0.95f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
             GarageOverlay(
                 state = state,
+                onSelectVehicle = onSelectVehicle,
                 onSelectPaint = onSelectPaint,
                 onSelectBeam = onSelectBeam,
                 onSelectEngine = onSelectEngine,
                 onClose = onCloseGarage
+            )
+        }
+
+        // Real OpenStreetMap Picker Overlay
+        AnimatedVisibility(
+            visible = state.mapModalOpen,
+            enter = fadeIn() + scaleIn(initialScale = 0.95f),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            RealMapOverlay(
+                state = state,
+                onSearch = onSearchPlace,
+                onSelectPlace = onSelectPlace,
+                onUseGps = onUseGps,
+                onExitRealMap = onExitRealMap,
+                onClose = onCloseRealMap
             )
         }
 
@@ -751,6 +800,7 @@ private fun StartMenuOverlay(
     state: GameUiState,
     onStart: () -> Unit,
     onOpenGarage: () -> Unit,
+    onOpenRealMap: () -> Unit,
     onSelectWeather: (WeatherMood) -> Unit,
     onSelectQuality: (GraphicsQuality) -> Unit
 ) {
@@ -760,15 +810,15 @@ private fun StartMenuOverlay(
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        NightVoid.copy(alpha = 0.72f),
-                        NightVoid.copy(alpha = 0.18f),
-                        NightVoid.copy(alpha = 0.46f)
+                        NightVoid.copy(alpha = 0.54f),
+                        NightVoid.copy(alpha = 0.10f),
+                        NightVoid.copy(alpha = 0.28f)
                     )
                 )
             )
             .padding(horizontal = 28.dp, vertical = 22.dp)
     ) {
-        // Left-aligned hero title block over live animated rainy truck scene
+        // Left-aligned hero title block over live animated daytime open-world scene
         Column(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
@@ -791,7 +841,7 @@ private fun StartMenuOverlay(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "NH-44 • NIGHT PASS",
+                    text = "NH-44 • DAY RIDE",
                     style = MaterialTheme.typography.labelSmall,
                     color = DhabaMarigold
                 )
@@ -873,6 +923,29 @@ private fun StartMenuOverlay(
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     )
                 }
+                Button(
+                    onClick = onOpenRealMap,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GlassSurfaceStrong,
+                        contentColor = RainCyan
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .testTag("menu_real_map_button")
+                        .height(54.dp)
+                        .border(1.dp, RainCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "REAL MAP",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    )
+                }
             }
         }
 
@@ -918,6 +991,7 @@ private fun PauseOverlay(
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onOpenGarage: () -> Unit,
+    onOpenRealMap: () -> Unit,
     onSelectQuality: (GraphicsQuality) -> Unit,
     onSelectWeather: (WeatherMood) -> Unit,
     onToggleSound: (Boolean) -> Unit,
@@ -1010,6 +1084,22 @@ private fun PauseOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Button(
+                        onClick = onOpenRealMap,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White.copy(alpha = 0.10f),
+                            contentColor = RainCyan
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .testTag("pause_real_map_button")
+                            .height(48.dp)
+                            .border(1.dp, RainCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    ) {
+                        Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("MAP", style = MaterialTheme.typography.labelLarge)
+                    }
                     Button(
                         onClick = onOpenGarage,
                         colors = ButtonDefaults.buttonColors(

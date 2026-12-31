@@ -8,7 +8,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
       width: 100%; height: 100%; overflow: hidden;
-      background: #060e18;
+      background: #7bb4e0;
       font-family: system-ui, -apple-system, sans-serif;
     }
     #glCanvas {
@@ -16,10 +16,10 @@
       display: block; width: 100%; height: 100%;
       touch-action: none;
     }
-    /* Subtle cinematic vignette + rain lens edge polish (zero GPU post-pass cost) */
+    /* Subtle daytime lens edge polish (no dark night tunnel vignette) */
     #vignette {
       pointer-events: none; position: fixed; inset: 0;
-      background: radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 48%, rgba(3,8,16,0.46) 86%, rgba(2,6,12,0.78) 100%);
+      background: radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 64%, rgba(20,34,52,0.14) 90%, rgba(16,28,44,0.28) 100%);
       transition: opacity 0.25s ease;
     }
     /* Cabin hood subtle glass + sweeping wiper blades overlay (shown only in Cabin view) */
@@ -135,6 +135,7 @@
   <script src="shaders.js"></script>
   <script src="textures.js"></script>
   <script src="audio.js"></script>
+  <script src="realmap.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
